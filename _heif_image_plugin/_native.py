@@ -1,6 +1,10 @@
-import os
+import shutil
+import subprocess
 import sys
 import warnings
+from pathlib import Path
+
+from ._abi import ffi
 
 
 # Transformation APIs exist in 1.16, but 1.17 adds heif_properties.h and
@@ -8,14 +12,8 @@ import warnings
 MIN_VERSION = (1, 17, 0)
 
 INSTALL_HINT = (
-    "Try installing 'heif-image-plugin[libheif]' or 'libheif-binary>=1.17.6.4'."
+    "Try installing 'heif-image-plugin[libheif]' or 'libheif-binary>=1.17.6.5'."
 )
-
-# Let local Python sources use the native extension installed in site-packages.
-if os.environ.get('HEIF_IMAGE_PLUGIN_EXTEND_PATH') == '1':
-    from pkgutil import extend_path
-    package = sys.modules[__package__]
-    package.__path__ = extend_path(package.__path__, package.__name__)
 
 
 def _load_bundled_library():
@@ -38,14 +36,36 @@ def _load_bundled_library():
     return None
 
 
-_library_handle = _load_bundled_library()
+def _system_library():
+    if sys.platform == 'win32':
+        return 'libheif.dll'
+    if sys.platform == 'darwin':
+        if brew := shutil.which('brew'):
+            try:
+                prefix = subprocess.check_output(
+                    [brew, '--prefix', '--installed', 'libheif'], text=True,
+                    stderr=subprocess.DEVNULL,
+                ).strip()
+            except subprocess.CalledProcessError:
+                pass
+            else:
+                return str(Path(prefix) / 'lib' / 'libheif.1.dylib')
+        return 'libheif.1.dylib'
+    if sys.platform == 'linux':
+        return 'libheif.so.1'
+    from ctypes.util import find_library
+    return find_library('heif') or 'libheif.so'
 
+
+# CFFI borrows the handle. Keep its ctypes owner alive for the module lifetime.
+_library_handle = _load_bundled_library()
 try:
-    from ._libheif import ffi, lib  # noqa: F401
-except ImportError as error:
-    raise ImportError(
-        f'Cannot load libheif extension. {INSTALL_HINT}'
-    ) from error
+    if _library_handle is None:
+        lib = ffi.dlopen(_system_library())
+    else:
+        lib = ffi.dlopen(ffi.cast('void *', int(_library_handle._handle)))
+except OSError as error:
+    raise ImportError(f'Cannot load libheif. {INSTALL_HINT}') from error
 
 
 version_number = lib.heif_get_version_number()

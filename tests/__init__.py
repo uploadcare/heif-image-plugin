@@ -1,4 +1,6 @@
 import os.path
+from types import SimpleNamespace
+from unittest import mock
 
 from PIL import ImageChops
 
@@ -21,3 +23,16 @@ def avg_diff(im1, im2, *, threshold=0):
         sum(i * val for i, val in enumerate(histo[threshold:])) / size / 256
         for histo in histos
     ]
+
+
+def library_proxy(lib, *, spy=False):
+    attributes = {}
+    for name in dir(lib):
+        # CFFI lists the optional getter even if libheif predates it.
+        if name.startswith('_') or name == 'heif_context_get_security_limits':
+            continue
+        value = getattr(lib, name)
+        if spy and callable(value):
+            value = mock.Mock(wraps=value)
+        attributes[name] = value
+    return SimpleNamespace(**attributes)

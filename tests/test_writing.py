@@ -2,7 +2,6 @@ import os
 import subprocess
 import tempfile
 from io import BytesIO
-from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -11,7 +10,7 @@ from PIL import Image, ImageOps
 import HeifImagePlugin
 from _heif_image_plugin import reader, writer
 
-from . import avg_diff
+from . import avg_diff, library_proxy
 
 
 def compare_with_original(fp, original, threshold=10, max_diff=0.02):
@@ -31,12 +30,7 @@ def test_encoder_not_found(jungle_ref_image):
 @pytest.fixture
 def native_writer_spy(monkeypatch):
     monkeypatch.setattr(HeifImagePlugin, '_supports_sharp_yuv', lambda *args: True)
-    attributes = {}
-    for name in dir(writer.lib):
-        if not name.startswith('_'):
-            value = getattr(writer.lib, name)
-            attributes[name] = mock.Mock(wraps=value) if callable(value) else value
-    proxy = SimpleNamespace(**attributes)
+    proxy = library_proxy(writer.lib, spy=True)
     monkeypatch.setattr(writer, 'lib', proxy)
     return proxy
 

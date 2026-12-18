@@ -17,7 +17,7 @@ download:
 	awk -F '\t' '!seen[$$2]++' | \
 	while IFS=$$'\t' read -r artifact name size; do \
 		case "$$name" in \
-			heif_image_plugin-$(VERSION)-*-manylinux_*.whl|heif_image_plugin-$(VERSION)-*-musllinux_*.whl|heif_image_plugin-$(VERSION)-*_universal2.whl) ;; \
+			heif_image_plugin-$(VERSION)-py3-none-any.whl) ;; \
 			*) continue ;; \
 		esac; \
 		if [ -e "$(VERSION)/$$name" ]; then \

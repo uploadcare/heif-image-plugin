@@ -1,3 +1,4 @@
 include README.md
 include LICENSE
 include bindings/build.py bindings/libheif_api.h
+exclude _heif_image_plugin/_abi.py
