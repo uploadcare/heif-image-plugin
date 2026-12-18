@@ -52,8 +52,8 @@ def test_build_uses_homebrew_configuration(monkeypatch, prefix):
     runpy.run_path(str(BUILD_SCRIPT))
     assert builder.set_source.call_args.kwargs == {
         'libraries': ['heif'],
-        'include_dirs': [prefix + '/include'],
-        'library_dirs': [prefix + '/lib'],
+        'include_dirs': [str(Path(prefix) / 'include')],
+        'library_dirs': [str(Path(prefix) / 'lib')],
     }
 
 

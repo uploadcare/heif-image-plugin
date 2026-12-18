@@ -21,14 +21,25 @@ with ZipFile(wheel) as archive, tempfile.TemporaryDirectory() as directory:
                      archive.read(metadata).decode().splitlines()
                      if line.startswith('Tag: ')}
     assert metadata_tags == {str(tag) for tag in tags}
+    filename = '_libheif.pyd' if platform.startswith('win_') else '_libheif.abi3.so'
     extension, = [name for name in archive.namelist()
-                  if name.endswith('/_libheif.abi3.so')]
-    assert not any('libheif_binary/' in name or name.endswith('.dylib')
+                  if name.endswith('/' + filename)]
+    assert not any('libheif_binary/' in name or name.endswith(('.dylib', '.dll'))
                    or 'libheif.so' in name for name in archive.namelist())
-    path = Path(directory) / '_libheif.abi3.so'
+    path = Path(directory) / filename
     path.write_bytes(archive.read(extension))
     path = str(path)
-    if platform.endswith('universal2'):
+    if platform.startswith('win_'):
+        import pefile
+
+        with pefile.PE(path) as binary:
+            machine = {'win_amd64': 0x8664, 'win_arm64': 0xaa64}[platform]
+            assert binary.FILE_HEADER.Machine == machine
+            imports = {entry.dll.lower() for entry in binary.DIRECTORY_ENTRY_IMPORT}
+            assert b'libheif.dll' in imports, imports
+            assert {dll for dll in imports if dll.startswith(b'python')} == {
+                b'python3.dll'}, imports
+    elif platform.endswith('universal2'):
         subprocess.run(['lipo', path, '-verify_arch', 'arm64', 'x86_64'],
                        check=True)
         dependencies = subprocess.check_output(['otool', '-L', path], text=True)

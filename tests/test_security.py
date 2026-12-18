@@ -318,7 +318,7 @@ def test_opening_rejects_oversized_xmp(monkeypatch):
         struct heif_error heif_context_add_XMP_metadata(
             struct heif_context*, const struct heif_image_handle*, const void*, int);
     ''')
-    lib = abi.dlopen(_security._libheif.__file__)
+    lib = abi.dlopen(_security.library_path)
     payload = b'<x:xmpmeta>' + b' ' * 4096 + b'</x:xmpmeta>'
     native_encode = writer.lib.heif_context_encode_image
 

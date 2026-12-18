@@ -1,3 +1,4 @@
+import sys
 from contextlib import contextmanager
 from math import isqrt
 from operator import index
@@ -44,7 +45,9 @@ ffi.cdef("""
     heif_security_limits* heif_context_get_security_limits(
         const struct heif_context*);
 """)
-lib = ffi.dlopen(_libheif.__file__)
+# Windows only exposes symbols exported by the DLL itself.
+library_path = 'libheif.dll' if sys.platform == 'win32' else _libheif.__file__
+lib = ffi.dlopen(library_path)
 try:
     _get_context_limits = lib.heif_context_get_security_limits
 except AttributeError:

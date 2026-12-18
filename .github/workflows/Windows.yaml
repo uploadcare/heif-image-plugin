@@ -1,0 +1,35 @@
+name: Windows
+
+on: [push]
+
+jobs:
+  build-windows:
+    name: Build Windows ${{ matrix.arch == 'x64' && 'amd64' || matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: win_amd64, runner: windows-2022, arch: x64 }
+          - { platform: win_arm64, runner: windows-11-arm, arch: arm64 }
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          architecture: ${{ matrix.arch }}
+      - name: Build and check wheel
+        run: |
+          python -m pip install --upgrade 'pip>=25.1' packaging pefile
+          python -m pip wheel --no-deps --wheel-dir wheels .
+          python .github/scripts/check-wheel.py wheels/*.whl ${{ matrix.platform }}
+
+      - name: Test installed wheel
+        run: |
+          python -m pip install --only-binary=pillow --group dev-pillow-latest wheels/*.whl libheif-binary
+          rm -rf HeifImagePlugin.py _heif_image_plugin
+          python -m pytest --cov=HeifImagePlugin --cov=_heif_image_plugin
