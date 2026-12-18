@@ -25,6 +25,10 @@ def read_metadata(handle):
         data = bytes(ffi.buffer(buffer, size))
         if kind == 'Exif':
             data = data[4:]
+        elif kind == 'mime':
+            content_type = lib.heif_image_handle_get_metadata_content_type(handle, item)
+            if ffi.string(content_type) == b'application/rdf+xml':
+                kind = 'XMP'
         metadata.append({'type': kind, 'data': data})
     return metadata
 

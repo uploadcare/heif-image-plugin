@@ -579,7 +579,24 @@ def test_orientation_version_boundary_and_override(version, avif, mode, monkeypa
     assert image.info == original_info
 
 
-@pytest.mark.parametrize('metadata', ['icc_profile', 'exif'])
+@pytest.mark.parametrize('avif', [False, True])
+def test_xmp_roundtrip(avif):
+    xmp = b'<x:xmpmeta xmlns:x="adobe:ns:meta/">test</x:xmpmeta>'
+    fp = BytesIO()
+    Image.new('RGB', (64, 64)).save(fp, 'HEIF', avif=avif, xmp=xmp)
+    with Image.open(fp) as image:
+        assert image.info['xmp'] == xmp
+        copy = BytesIO()
+        image.save(copy, 'HEIF', avif=avif)
+    with Image.open(copy) as result:
+        assert result.info['xmp'] == xmp
+
+    other = fp.getvalue().replace(b'application/rdf+xml', b'application/foo+xml')
+    with Image.open(BytesIO(other)) as image:
+        assert 'xmp' not in image.info
+
+
+@pytest.mark.parametrize('metadata', ['icc_profile', 'exif', 'xmp'])
 @pytest.mark.parametrize('override', ['replace', 'suppress'])
 def test_metadata_option_precedence(metadata, override, jungle_ref_image):
     image = jungle_ref_image.copy()
@@ -589,6 +606,9 @@ def test_metadata_option_precedence(metadata, override, jungle_ref_image):
     if metadata == 'exif':
         exif[315] = 'Replacement'
         replacement = exif.tobytes()
+    elif metadata == 'xmp':
+        image.info['xmp'] = b'<original/>'
+        replacement = b'<replacement/>'
     else:
         replacement = image.info['icc_profile']
         if override == 'replace':
@@ -602,7 +622,7 @@ def test_metadata_option_precedence(metadata, override, jungle_ref_image):
     elif metadata == 'exif':
         assert result.getexif()[315] == 'Replacement'
     else:
-        assert result.info['icc_profile'] == replacement
+        assert result.info[metadata] == replacement
 
 
 @pytest.mark.parametrize('avif', [False, True])

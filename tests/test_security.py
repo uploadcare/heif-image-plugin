@@ -7,7 +7,7 @@ import pytest
 from PIL import Image
 
 import HeifImagePlugin
-from _heif_image_plugin import _native, _security, reader, writer
+from _heif_image_plugin import _native, _security, reader
 from _heif_image_plugin.errors import HeifError, assert_success
 
 from . import library_proxy, respath
@@ -303,26 +303,14 @@ def test_opening_rejects_oversized_metadata(monkeypatch, kind, max_metadata_byte
 
 @pytest.mark.skipif(_security._get_context_limits is None,
                     reason='Requires libheif security-limits API')
-def test_opening_rejects_oversized_xmp(monkeypatch):
+def test_opening_rejects_oversized_xmp():
     payload = b'<x:xmpmeta>' + b' ' * 4096 + b'</x:xmpmeta>'
-    native_encode = writer.lib.heif_context_encode_image
-
-    def encode(context, image, encoder, options, handle):
-        result = native_encode(context, image, encoder, options, handle)
-        assert_success(result)
-        assert_success(_native.lib.heif_context_add_XMP_metadata(
-            context, handle[0], payload, len(payload)))
-        return result
-
-    proxy = library_proxy(writer.lib)
-    proxy.heif_context_encode_image = encode
-    monkeypatch.setattr(writer, 'lib', proxy)
     output = BytesIO()
-    Image.new('RGB', (16, 16)).save(output, 'HEIF')
+    Image.new('RGB', (16, 16)).save(output, 'HEIF', xmp=payload)
     data = output.getvalue()
     image = reader.open(data)
     try:
-        assert image.metadata == [{'type': 'mime', 'data': payload}]
+        assert image.metadata == [{'type': 'XMP', 'data': payload}]
     finally:
         image.close()
 

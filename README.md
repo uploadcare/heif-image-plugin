@@ -183,6 +183,7 @@ in GitHub Actions after reviewing the tag and test results.
 * libheif 1.23.7+ now handles rotations, flips and crops. Fixed double rotation
   from cached EXIF and repeated cropping on decode retries.
 * Added `concurrency` support for HEIC encoding with x265.
+* Added XMP reading and writing for HEIC and AVIF.
 * Added `DEFAULT_MAX_THREADS` for tile decoding and encoding. It inherits
   Pillow's AVIF thread setting when available.
 * Added saving of palette images (`P` and `PA` modes), including transparency.

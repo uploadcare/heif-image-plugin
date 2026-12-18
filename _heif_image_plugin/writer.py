@@ -35,6 +35,7 @@ def write(fp: Output, data: bytes, size: tuple[int, int], *, channels: int,
           avif: bool, encoder: str | None, quality: int,
           downsampling: str, encoder_params: dict[str, str],
           icc_profile: bytes | None = None, exif: bytes | None = None,
+          xmp: bytes | None = None,
           orientation: int = 1, concurrency: int = 1) -> None:
     """Encode packed grayscale or RGB pixels, with an optional alpha channel.
 
@@ -132,6 +133,9 @@ def write(fp: Output, data: bytes, size: tuple[int, int], *, channels: int,
         if exif:
             assert_success(lib.heif_context_add_exif_metadata(
                 context, handle[0], exif, len(exif)))
+        if xmp:
+            assert_success(lib.heif_context_add_XMP_metadata(
+                context, handle[0], xmp, len(xmp)))
 
         write_errors: list[BaseException] = []
         message = ffi.new('char[]', b'Cannot write output data')

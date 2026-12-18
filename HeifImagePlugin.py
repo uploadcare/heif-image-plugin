@@ -69,10 +69,16 @@ class HeifImageFile(ImageFile.ImageFile):
             self.mode = heif_file.mode
 
         self.info.pop('exif', None)
+        self.info.pop('xmp', None)
         self.info.pop('icc_profile', None)
 
         if heif_file.exif:
             self.info['exif'] = heif_file.exif
+
+        for block in heif_file.metadata:
+            if block['type'] == 'XMP':
+                self.info['xmp'] = block['data']
+                break
 
         if heif_file.color_profile:
             # rICC is Restricted ICC. Still not sure can it be used.
@@ -221,6 +227,7 @@ def _save(im: Image.Image, fp: writer.Output, filename: str) -> None:
         raise OSError('Concurrency must be an integer.')
 
     icc = info.get('icc_profile', im.info.get('icc_profile'))
+    xmp = info.get('xmp', im.info.get('xmp'))
     exif = info.get('exif', im.info.get('exif'))
     orientation = 1
     if exif:
@@ -244,7 +251,7 @@ def _save(im: Image.Image, fp: writer.Output, filename: str) -> None:
             fp, im.tobytes(), im.size, channels=len(im.getbands()), avif=bool(avif),
             encoder=encoder, concurrency=concurrency,
             quality=quality, downsampling=downsampling,
-            encoder_params=native_params, icc_profile=icc, exif=exif,
+            encoder_params=native_params, icc_profile=icc, exif=exif, xmp=xmp,
             orientation=orientation)
     except HeifError as error:
         raise OSError(str(error)) from error

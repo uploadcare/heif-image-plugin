@@ -117,6 +117,8 @@ int heif_image_handle_get_list_of_metadata_block_IDs(
     const struct heif_image_handle*, const char*, heif_item_id*, int);
 const char* heif_image_handle_get_metadata_type(
     const struct heif_image_handle*, heif_item_id);
+const char* heif_image_handle_get_metadata_content_type(
+    const struct heif_image_handle*, heif_item_id);
 size_t heif_image_handle_get_metadata_size(const struct heif_image_handle*, heif_item_id);
 struct heif_error heif_image_handle_get_metadata(
     const struct heif_image_handle*, heif_item_id, void*);
