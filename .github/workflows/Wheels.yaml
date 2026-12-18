@@ -299,6 +299,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
+          architecture: arm64
       - name: Build wheel
         env:
           ARCHFLAGS: '-arch arm64 -arch x86_64'
@@ -311,51 +312,29 @@ jobs:
           pip install packaging
           python .github/scripts/check-wheel.py dist/*.whl macosx_11_0_universal2
 
-      - *attest
-      - *save-bundle
-      - *upload-package
-      - *upload-bundle
-
-  test-macos:
-    name: Test wheel / ${{ matrix.platform.arch }}
-    needs: build-macos
-    runs-on: ${{ matrix.platform.runner }}
-    timeout-minutes: 5
-    strategy:
-      fail-fast: false
-      matrix:
-        platform:
-          - { arch: amd64, runner: macos-15-intel }
-          - { arch: arm64, runner: macos-15 }
-    steps:
-      - uses: actions/checkout@v7
+      - name: Test universal2 wheel on arm64
+        run: |
+          rm -rf HeifImagePlugin.py _heif_image_plugin
+          bash .github/scripts/test-macos.sh arm64
 
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
+          architecture: x64
 
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: '*-macosx_*_universal2.whl'
-          path: wheels
-          merge-multiple: true
-          skip-decompress: true
+      - name: Test universal2 wheel on amd64
+        run: bash .github/scripts/test-macos.sh x86_64
 
-      - name: Install dependencies and wheel
-        run: |
-          pip install --upgrade 'pip>=25.1'
-          pip install --only-binary=heif-image-plugin --group dev-pillow-latest wheels/*.whl libheif-binary
-          rm -rf HeifImagePlugin.py _heif_image_plugin
-
-      - name: Test
-        run: make test
-
-      - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v7
+      - uses: codecov/codecov-action@v7
         with:
           files: coverage.xml
           token: ${{ secrets.CODECOV_TOKEN }}
           verbose: true
+
+      - *attest
+      - *save-bundle
+      - *upload-package
+      - *upload-bundle
 
   build-windows:
     name: Build Windows ${{ matrix.arch == 'x64' && 'amd64' || matrix.arch }}
@@ -439,7 +418,7 @@ jobs:
   check:
     name: Check distributions and convert attestations
     if: github.event_name != 'push' || github.ref_type != 'tag' || !github.event.created
-    needs: &tests [test-glibc, test-musl, test-homebrew, test-macos, build-windows, test-python]
+    needs: &tests [test-glibc, test-musl, test-homebrew, build-macos, build-windows, test-python]
     runs-on: ubuntu-24.04
     steps:
       - &download

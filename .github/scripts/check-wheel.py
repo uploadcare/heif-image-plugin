@@ -40,17 +40,19 @@ with ZipFile(wheel) as archive, tempfile.TemporaryDirectory() as directory:
             assert {dll for dll in imports if dll.startswith(b'python')} == {
                 b'python3.dll'}, imports
     elif platform.endswith('universal2'):
-        subprocess.run(['lipo', path, '-verify_arch', 'arm64', 'x86_64'],
-                       check=True)
-        dependencies = subprocess.check_output(['otool', '-L', path], text=True)
+        archs = subprocess.check_output(['lipo', '-archs', path], text=True)
+        assert set(archs.split()) == {'arm64', 'x86_64'}, archs
+        dependencies = subprocess.check_output(
+            ['otool', '-arch', 'all', '-L', path], text=True)
         print(dependencies)
-        assert '@rpath/libheif.1.dylib' in dependencies
+        assert dependencies.count('@rpath/libheif.1.dylib ') == 2, dependencies
         for line in dependencies.splitlines()[1:]:
             if line.endswith(':'):
                 continue
             dependency = line.strip().split()[0]
             assert dependency.startswith(('@', '/usr/lib/', '/System/Library/'))
-        commands = subprocess.check_output(['otool', '-l', path], text=True)
+        commands = subprocess.check_output(
+            ['otool', '-arch', 'all', '-l', path], text=True)
         for line in commands.splitlines():
             if line.strip().startswith('path '):
                 assert line.strip().split()[1].startswith('@')

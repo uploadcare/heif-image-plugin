@@ -26,9 +26,13 @@ def test_universal2_dependencies_check_both_architectures(
         f'\t{dependency} (compatibility version 17.0.0)\n'
         '\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0)\n'
     )
-    monkeypatch.setattr(subprocess, 'run', lambda *args, **kwargs: None)
-    monkeypatch.setattr(subprocess, 'check_output',
-                        lambda args, **kwargs: output if '-L' in args else '')
+
+    def check_output(args, **kwargs):
+        if '-archs' in args:
+            return 'arm64 x86_64'
+        return output if '-L' in args else ''
+
+    monkeypatch.setattr(subprocess, 'check_output', check_output)
     monkeypatch.setattr(sys, 'argv', ['check-wheel.py', str(wheel), platform])
     script = Path(__file__).resolve().parents[1] / '.github/scripts/check-wheel.py'
     if dependency.startswith('/tmp/'):
