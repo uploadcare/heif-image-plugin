@@ -11,6 +11,11 @@ permissions:
 jobs:
   build:
     name: Build sdist and universal wheel
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -24,10 +29,34 @@ jobs:
           python -m pip install build
           python -m build
 
+      - name: Check release tag
+        if: github.ref_type == 'tag'
+        run: |
+          test -s "dist/heif_image_plugin-${GITHUB_REF_NAME#v}.tar.gz"
+          test -s "dist/heif_image_plugin-${GITHUB_REF_NAME#v}-py3-none-any.whl"
+
+      - uses: actions/attest@v4
+        id: sdist
+        with:
+          subject-path: dist/*.tar.gz
+      - uses: actions/attest@v4
+        id: wheel
+        with:
+          subject-path: dist/*.whl
+      - name: Save provenance alongside each distribution
+        env:
+          SDIST_BUNDLE: ${{ steps.sdist.outputs.bundle-path }}
+          WHEEL_BUNDLE: ${{ steps.wheel.outputs.bundle-path }}
+        run: |
+          sdist=(dist/*.tar.gz)
+          wheel=(dist/*.whl)
+          cp "$SDIST_BUNDLE" "${sdist[0]}.bundle"
+          cp "$WHEEL_BUNDLE" "${wheel[0]}.bundle"
+
       - uses: actions/upload-artifact@v7
         with:
-          archive: false
-          path: dist/*.whl
+          name: distributions
+          path: dist/
           if-no-files-found: error
 
   test-glibc:
@@ -63,13 +92,11 @@ jobs:
         with:
           python-version: '3.12'
 
-      - &download-wheel
+      - &download-distributions
         uses: actions/download-artifact@v8
         with:
-          pattern: '*-py3-none-any.whl'
+          name: distributions
           path: wheels
-          merge-multiple: true
-          skip-decompress: true
 
       - if: matrix.runtime.stack == 'system'
         name: Install system libheif
@@ -144,7 +171,7 @@ jobs:
           - { arch: arm64, runner: ubuntu-24.04-arm }
     steps:
       - uses: actions/checkout@v7
-      - *download-wheel
+      - *download-distributions
       - name: Install and test wheel
         run: |
           docker run --rm -v ".:/src" -w /src mirror.gcr.io/library/python:3.12-alpine sh -ec '
@@ -165,7 +192,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - *download-wheel
+      - *download-distributions
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
@@ -184,7 +211,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
-      - *download-wheel
+      - *download-distributions
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
@@ -213,7 +240,7 @@ jobs:
           - { runner: windows-11-arm, arch: arm64 }
     steps:
       - uses: actions/checkout@v7
-      - *download-wheel
+      - *download-distributions
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
@@ -246,7 +273,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - *download-wheel
+      - *download-distributions
       - name: Install wheel and test dependencies
         run: |
           python -m pip install --upgrade 'pip>=25.1'
@@ -256,3 +283,46 @@ jobs:
       - name: Check bundled library loaded
         run: python -I .github/scripts/check-bundled.py
       - run: make test
+
+  check:
+    name: Check distributions and convert attestations
+    if: github.event_name != 'push' || github.ref_type != 'tag' || !github.event.created
+    needs: &tests [test-glibc, test-musl, test-macos, test-homebrew, test-windows, test-python]
+    runs-on: ubuntu-24.04
+    steps:
+      - *download-distributions
+      - &release-python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - &prepare
+        name: Prepare distributions for PyPI
+        shell: bash
+        run: |
+          files=(wheels/*)
+          test "${#files[@]}" -eq 4
+          sources=(wheels/heif_image_plugin-*.tar.gz)
+          prefix=${sources[0]%.tar.gz}
+          python -m pip install pypi-attestations twine
+          python -m twine check --strict "$prefix.tar.gz" "$prefix-py3-none-any.whl"
+          mkdir dist
+          for package in "$prefix.tar.gz" "$prefix-py3-none-any.whl"; do
+              test -s "$package"
+              test -s "$package.bundle"
+              python -m pypi_attestations convert --output-file "dist/${package##*/}.slsa.attestation" "$package.bundle"
+              mv "$package" dist/
+          done
+
+  publish:
+    name: Publish to PyPI
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.created
+    needs: *tests
+    runs-on: ubuntu-24.04
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - *download-distributions
+      - *release-python
+      - *prepare
+      - uses: pypa/gh-action-pypi-publish@release/v1
