@@ -17,12 +17,12 @@ based on [libheif](https://github.com/strukturag/libheif).
 python -m pip install Pillow "heif-image-plugin[libheif]"
 ```
 
-The `[libheif]` extra installs `libheif-binary`, which provides libheif and
+The `[libheif]` extra installs `libheif-binary`, which provides `libheif` and
 the codecs for reading and writing HEIC and AVIF files.
 
 ### Use system libheif
 
-If your system provides libheif 1.17 or later and the codecs you need,
+If your system provides `libheif` 1.17 or later and the codecs you need,
 install the plugin without the extra.
 
 ```sh
@@ -46,10 +46,10 @@ The plugin locates the Homebrew library at import time.
 ## Compatibility
 
 The same `heif-image-plugin` wheel works with both installation methods.
-It uses CFFI to load libheif at runtime and requires no compiler.
+It uses CFFI to load `libheif` at runtime and requires no compiler.
 The plugin supports Python 3.9+, including PyPy and free-threaded CPython.
 
-The following platforms have prebuilt **libheif-binary** packages for the
+The following platforms have prebuilt `libheif-binary` packages for the
 `[libheif]` extra.
 
 | Platform | Architectures |
@@ -57,6 +57,33 @@ The following platforms have prebuilt **libheif-binary** packages for the
 | Linux (glibc 2.28+ or musl 1.2+) | x86_64, ARM64 |
 | macOS 11+ | x86_64, ARM64 |
 | Windows | AMD64, ARM64 |
+
+
+## Comparison
+
+This comparison covers Pillow plugins, including `Image.open()`, `Image.save()`
+and `Image.info`. Features available only through standalone APIs are excluded.
+It assumes `heif-image-plugin[libheif]` with [libheif-binary 1.23.7.5](https://pypi.org/project/libheif-binary/1.23.7.5/).
+
+✅ Straightforward · 🟠 Requires extra steps · ❌ Unsupported
+
+| Task | heif-image-plugin 0.9.0 | [pylibheif 1.25.1](https://pypi.org/project/pylibheif/1.25.1/) | [pillow-heif 1.9.0](https://pypi.org/project/pillow-heif/1.9.0/) + Pillow |
+| --- | --- | --- | --- |
+| Open and save HEIC and AVIF with Pillow | ✅ | ✅ | ✅ [Pillow handles AVIF](https://pillow.readthedocs.io/en/stable/handbook/image-file-formats.html#avif) via libavif |
+| Read HEIC image collections | ❌ Primary image only | 🟠 May open a non-primary image | ✅ |
+| Read animated HEIC sequences | ❌ | ✅ | ❌ |
+| Access embedded depth maps | ❌ | ✅ `im.info` | ✅ `im.info` |
+| SharpYUV when saving RGB as 4:2:0 | ✅ By default | ❌ | ❌ |
+| Bilinear upsampling (4:2:0 HEIC) | ✅ By default (`libheif` 1.23.6+) | ❌ | ❌ |
+| Safe memory limits | ✅ Follows `MAX_IMAGE_PIXELS` | ❌ Defaults only | ❌ On/off only |
+| Configure thread counts | ✅ `DEFAULT_MAX_THREADS` | 🟠 x265 requires `enc_params` | 🟠 x265 requires `enc_params` |
+| Your `libheif` and codecs | ✅ [Install without binary](#use-system-libheif) | ❌ | 🟠 Build from source |
+| Python support | ✅ 3.9+ (universal wheels) | 🟠 3.11+ (per-version wheels, limited platforms) | 🟠 3.11+ (per-version wheels) |
+
+Also, `heif-image-plugin` intentionally doesn't support lossless AVIF or HEIC
+encoding so you can't use it by accident. Seriously, even [good old PNG](https://github.com/homm/lastpng#other-lossless-image-formats)
+can produce much smaller files and encode hundreds of times faster.
+
 
 ## How to use
 
@@ -85,7 +112,7 @@ The plugin follows Pillow's `Image.MAX_IMAGE_PIXELS` error threshold. Set it to
 `HeifImagePlugin.MAX_METADATA_BYTES` defaults to 50 MiB and limits opening memory
 and individual ICC profiles, not total process memory. Set it before opening an
 image; `None` disables it, while `0` is clamped to one byte. These limits require
-libheif 1.19+. Decoded pixels can exceed this opening budget.
+`libheif` 1.19+. Decoded pixels can exceed this opening budget.
 
 For direct use of `_heif_image_plugin.reader.open()`, `max_pixels` sets the pixel
 cap and a decoding memory budget of four bytes per pixel; `max_metadata_bytes`
@@ -140,7 +167,7 @@ and the universal wheel. CFFI generates `_heif_image_plugin/_abi.py` from
 After changing the declarations, run `python -m bindings.check_abi` with
 `libheif-binary`, CFFI and a C compiler installed. This checks enum values,
 field offsets and function signatures against the bundled headers. For
-versioned structures allocated by libheif, declare all fields up to the last
+versioned structures allocated by `libheif`, declare all fields up to the last
 one the plugin accesses. Later versions may append fields.
 
 
@@ -165,12 +192,12 @@ in GitHub Actions after reviewing the tag and test results.
 
 ### 0.9.0
 
-* Reading and saving now use libheif directly. The `pyheif` dependency is removed.
+* Reading and saving now use `libheif` directly. The `pyheif` dependency is removed.
   The `heif-enc` executable and `HEIF_ENC_BIN` setting are no longer used.
   Saving no longer uses temporary files or subprocesses.
 * Added the `[libheif]` installation extra, which installs `libheif-binary`.
-  Without this extra, system libheif 1.17 or later is required.
-* A single Python wheel loads libheif on Linux, macOS and Windows. PyPy,
+  Without this extra, system `libheif` 1.17 or later is required.
+* A single Python wheel loads `libheif` on Linux, macOS and Windows. PyPy,
   free-threaded CPython and Homebrew users can install the same wheel.
 * Decoding errors now use `HeifImagePlugin.HeifError` instead of
   `pyheif.error.HeifError`.
@@ -178,9 +205,9 @@ in GitHub Actions after reviewing the tag and test results.
   Added `MAX_METADATA_BYTES` with a default opening memory budget of 50 MiB.
 * Changed default chroma downsampling from `average` to `best`: uses `sharp-yuv`
   when possible, and `average` otherwise.
-* Enabled bilinear chroma upsampling during decoding for 4:2:2 with libheif
-  1.19.0+ and for 4:2:0 with libheif 1.23.6+.
-* libheif 1.23.7+ now handles rotations, flips and crops. Fixed double rotation
+* Enabled bilinear chroma upsampling during decoding for 4:2:2 with `libheif`
+  1.19.0+ and for 4:2:0 with `libheif` 1.23.6+.
+* `libheif` 1.23.7+ now handles rotations, flips and crops. Fixed double rotation
   from cached EXIF and repeated cropping on decode retries.
 * Added `concurrency` support for HEIC encoding with x265.
 * Added XMP reading and writing for HEIC and AVIF.
@@ -188,8 +215,8 @@ in GitHub Actions after reviewing the tag and test results.
   Pillow's AVIF thread setting when available.
 * Added saving of palette images (`P` and `PA` modes), including transparency.
 * Grayscale images with alpha (`LA` mode) are now encoded directly, without
-  converting to RGBA on older libheif versions.
-* Saving now preserves the displayed EXIF orientation across supported libheif versions.
+  converting to RGBA on older `libheif` versions.
+* Saving now preserves the displayed EXIF orientation across supported `libheif` versions.
 
 ### 0.8.1
 
@@ -198,7 +225,7 @@ in GitHub Actions after reviewing the tag and test results.
 ### 0.8.0
 
 * Minimal supported Python version is 3.9
-* Minimal supported libheif version is 1.17.x
+* Minimal supported `libheif` version is 1.17.x
 * Added `encoder_params` parameter for passing custom encoder parameters when saving
 * Changed the default chroma downsampling algorithm from `nn` to `average`
 * Default chroma subsampling is now explicitly set to 4:2:0
@@ -209,7 +236,7 @@ in GitHub Actions after reviewing the tag and test results.
 
 ### 0.6.2
 
-* Fix for buggy LA mode in libheif 1.17.0 - 1.18.2
+* Fix for buggy LA mode in `libheif` 1.17.0 - 1.18.2
 * Fixed unsupported color conversion for some images
 
 ### 0.6.1
@@ -220,7 +247,7 @@ in GitHub Actions after reviewing the tag and test results.
 
 * Minimal supported pyheif is 0.7.1
 * Added `downsampling` parameter for saving. Works only with `subsampling` == 2.
-* Transformations support updated to the latest libheif and pyheif
+* Transformations support updated to the latest `libheif` and pyheif
 
 ### 0.5.1
 
@@ -228,7 +255,7 @@ in GitHub Actions after reviewing the tag and test results.
 
 ### 0.5.0
 
-* Added HEIF saving support if `heif-enc` is installed (part of libheif)
+* Added HEIF saving support if `heif-enc` is installed (part of `libheif`)
 * Fixed `HeifImageFile.verify()` call
 * Extensions `.heic`, `.avif`, `.heif`, `.hif` are handled by the plugin
 
