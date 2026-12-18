@@ -11,55 +11,52 @@ based on [libheif](https://github.com/strukturag/libheif).
 
 ## Installation
 
-You can install **heif-image-plugin** from *PyPI*:
+### Install with pip (recommended)
 
-`pip install heif-image-plugin`
-
-### Bundled libheif and codecs
-
-```bash
-pip install 'heif-image-plugin[libheif]'
+```sh
+python -m pip install Pillow "heif-image-plugin[libheif]"
 ```
 
-The `[libheif]` extra installs the `libheif-binary` package, which provides libheif
-and codecs. The plugin uses this package when installed; otherwise, it requires
-system libheif.
+The `[libheif]` extra installs `libheif-binary`, which provides libheif and
+the codecs for reading and writing HEIC and AVIF files.
 
-### Ubuntu system libheif
+### Use system libheif
 
-Ubuntu 24.04:
+If your system provides libheif 1.17 or later and the codecs you need,
+install the plugin without the extra.
 
-```bash
-apt-get install --no-install-recommends \
-    libheif1 \
-    libheif-plugin-libde265 \
-    libheif-plugin-x265 \
-    libheif-plugin-aomenc
+```sh
+python -m pip install Pillow heif-image-plugin
 ```
 
-Minimal supported libheif version is 1.17.x.
+Use a Python environment without `libheif-binary`. The plugin prefers that
+package whenever it is installed, even if you omit the extra.
 
-### macOS with Homebrew
+On Ubuntu 24.04, you can install the system library and codecs with
 
-The macOS wheel expects `@rpath/libheif.1.dylib`, while Homebrew's libheif uses
-an absolute install name. Build the extension against Homebrew's library so it
-records the correct path.
-
-With a C compiler and Python development headers available, run the following
-from the repository root in a Python environment without `libheif-binary`:
-
-```bash
-brew install libheif
-pip install 'setuptools>=77.0.3' 'cffi>=1.15.1'
-pip install --no-build-isolation .
+```sh
+sudo apt-get install --no-install-recommends \
+    libheif1 libheif-plugin-libde265 libheif-plugin-x265 libheif-plugin-aomenc
 ```
 
-`--no-build-isolation` prevents pip from installing `libheif-binary`
-as a build dependency.
-On macOS, the build automatically detects Homebrew's libheif when `brew` is
-on `PATH` and `libheif-binary` is absent. If Homebrew's libheif is not installed,
-the build uses the standard system library search.
+On macOS, run `brew install libheif` and make sure `brew` is on your `PATH`.
+The plugin locates the Homebrew library at import time.
 
+
+## Compatibility
+
+The same `heif-image-plugin` wheel works with both installation methods.
+It uses CFFI to load libheif at runtime and requires no compiler.
+The plugin supports Python 3.9+, including PyPy and free-threaded CPython.
+
+The following platforms have prebuilt **libheif-binary** packages for the
+`[libheif]` extra.
+
+| Platform | Architectures |
+| --- | --- |
+| Linux (glibc 2.28+ or musl 1.2+) | x86_64, ARM64 |
+| macOS 11+ | x86_64, ARM64 |
+| Windows | AMD64, ARM64 |
 
 ## How to use
 
@@ -130,17 +127,16 @@ Contributions are welcome:
 
 ### Building from source
 
-Building from source requires a C compiler and Python development headers.
-On Linux and macOS, a normal `pip install .` automatically installs libheif
-headers and libraries in an isolated build environment. Install runtime libheif
-separately, using the `[libheif]` extra or system packages described above.
+Run `python -m build` in the repository root to build the source distribution
+and the universal wheel. CFFI generates `_heif_image_plugin/_abi.py` from
+`bindings/libheif_api.h`. To regenerate it in a local checkout, run
+`python bindings/build.py`.
 
-To build against system libheif without `libheif-binary`, install libheif
-development headers and its library, plus setuptools and CFFI, then run:
-
-```bash
-pip install --no-build-isolation .
-```
+After changing the declarations, run `python -m bindings.check_abi` with
+`libheif-binary`, CFFI and a C compiler installed. This checks enum values,
+field offsets and function signatures against the bundled headers. For
+versioned structures allocated by libheif, declare all fields up to the last
+one the plugin accesses. Later versions may append fields.
 
 
 ## Releases
@@ -169,9 +165,8 @@ in GitHub Actions after reviewing the tag and test results.
   Saving no longer uses temporary files or subprocesses.
 * Added the `[libheif]` installation extra, which installs `libheif-binary`.
   Without this extra, system libheif 1.17 or later is required.
-* Wheels for CPython 3.9+ are provided for Linux (glibc 2.28+ and musl 1.2+, on
-  x86_64 and ARM64) and macOS 11+ (universal2).
-  Other platforms require a source build, as does using libheif from Homebrew.
+* A single Python wheel loads libheif on Linux, macOS and Windows. PyPy,
+  free-threaded CPython and Homebrew users can install the same wheel.
 * Decoding errors now use `HeifImagePlugin.HeifError` instead of
   `pyheif.error.HeifError`.
 * Applied Pillow's pixel error threshold to native opening and decoding limits.
