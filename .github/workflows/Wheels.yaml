@@ -112,6 +112,10 @@ jobs:
           pip install $PIP_ARGS wheels/*.whl
           rm -rf HeifImagePlugin.py _heif_image_plugin
 
+      - name: Check ABI declarations against libheif headers
+        if: matrix.runtime.stack == 'bundled'
+        run: python -m bindings.check_abi
+
       - name: Check bundled libheif version
         if: matrix.runtime.stack == 'bundled'
         run: |
