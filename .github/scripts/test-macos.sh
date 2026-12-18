@@ -12,5 +12,4 @@ trap 'rm -rf "$venv"' EXIT
 export PATH="$venv/bin:$PATH"
 "${python[@]}" -c 'import platform, sys; assert platform.machine() == sys.argv[1]' "$1"
 "${python[@]}" -m pip install --upgrade 'pip>=25.1'
-"${python[@]}" -m pip install --only-binary=pillow --group dev-pillow-latest dist/*.whl libheif-binary
-"${python[@]}" -m pytest --cov=HeifImagePlugin --cov=_heif_image_plugin
+sh .github/scripts/test-wheel.sh dist/*.whl arch "-$1"
