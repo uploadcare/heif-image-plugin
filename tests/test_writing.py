@@ -1,7 +1,9 @@
 import os
 import subprocess
+import sys
 import tempfile
 from io import BytesIO
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -286,13 +288,81 @@ def test_speed(jungle_ref_image):
 
 
 def test_concurrency(jungle_ref_image):
-    with BytesIO() as fp:
-        with pytest.raises(OSError):
-            jungle_ref_image.save(fp, 'HEIF', avif=True, concurrency='please')
+    for avif in (False, True):
+        with pytest.raises(OSError, match='Concurrency must be an integer'):
+            jungle_ref_image.save(BytesIO(), 'HEIF', avif=avif, concurrency='please')
 
     with BytesIO() as fp:
         jungle_ref_image.save(fp, 'HEIF', avif=True, concurrency=1)
         compare_with_original(fp, jungle_ref_image)
+
+
+@pytest.mark.parametrize('options, expected', [
+    ({}, b'3'),
+    ({'concurrency': 2}, b'2'),
+    ({'concurrency': 2, 'encoder_params': {'threads': 1}}, b'1'),
+])
+@pytest.mark.parametrize('threads', [None, 3])
+def test_avif_concurrency(native_writer_spy, monkeypatch, options, expected, threads):
+    avif = SimpleNamespace(DEFAULT_MAX_THREADS=3 if threads is None else 5)
+    monkeypatch.setitem(sys.modules, 'PIL.AvifImagePlugin', avif)
+    if threads is not None:
+        monkeypatch.setattr(HeifImagePlugin, 'DEFAULT_MAX_THREADS', threads)
+    Image.new('RGB', (64, 64)).save(BytesIO(), 'HEIF', avif=True, **options)
+    calls = native_writer_spy.heif_encoder_set_parameter.call_args_list
+    assert dict(call.args[1:] for call in calls)[b'threads'] == expected
+
+
+@pytest.mark.parametrize('limit, expected', [(2, b'2'), (None, b'5')])
+def test_avif_encoder_thread_limit(native_writer_spy, limit, expected):
+    def valid_values(enc, name, have_min, have_max, minimum, maximum, count, values):
+        assert name == b'threads'
+        have_max[0] = limit is not None
+        if limit is not None:
+            maximum[0] = limit
+        return writer.ffi.new('struct heif_error *')[0]
+
+    query = native_writer_spy.heif_encoder_parameter_integer_valid_values
+    query.side_effect = valid_values
+    Image.new('RGB', (64, 64)).save(BytesIO(), 'HEIF', avif=True, concurrency=5)
+    calls = native_writer_spy.heif_encoder_set_parameter.call_args_list
+    assert dict(call.args[1:] for call in calls)[b'threads'] == expected
+
+
+def test_aom_auto_threads(native_writer_spy, monkeypatch):
+    monkeypatch.setattr(os, 'sched_getaffinity', lambda pid: range(128), raising=False)
+    Image.new('RGB', (64, 64)).save(BytesIO(), 'HEIF', avif=True, encoder='aom')
+    calls = native_writer_spy.heif_encoder_set_parameter.call_args_list
+    expected = b'64' if HeifImagePlugin.libheif_version >= (1, 18, 0) else b'16'
+    assert dict(call.args[1:] for call in calls)[b'threads'] == expected
+
+
+@pytest.mark.parametrize('options, expected', [
+    ({}, {'x265:pools': '3', 'x265:frame-threads': '1'}),
+    ({'concurrency': 1}, {'x265:pools': '1', 'x265:frame-threads': '1'}),
+    ({'encoder': 'x265', 'concurrency': 4},
+     {'x265:pools': '4', 'x265:frame-threads': '1'}),
+    ({'concurrency': 4, 'encoder_params': {'x265:pools': 2, 'x265:frame-threads': 3}},
+     {'x265:pools': '2', 'x265:frame-threads': '3'}),
+])
+def test_x265_concurrency(native_writer_spy, monkeypatch, options, expected):
+    monkeypatch.delattr(os, 'sched_getaffinity', raising=False)
+    monkeypatch.setattr(os, 'cpu_count', lambda: 3)
+    fp = BytesIO()
+    Image.new('RGB', (64, 64)).save(fp, 'HEIF', **options)
+    assert fp.getvalue()[8:12] == b'heic'
+    calls = native_writer_spy.heif_encoder_set_parameter.call_args_list
+    params = dict(call.args[1:] for call in calls)
+    assert {k.decode(): v.decode() for k, v in params.items()
+            if k.startswith(b'x265:')} == expected
+
+
+def test_concurrency_ignores_other_hevc_encoders(native_writer_spy):
+    native_writer_spy.heif_encoder_descriptor_get_id_name.return_value = (
+        writer.ffi.new('char[]', b'other'))
+    Image.new('RGB', (64, 64)).save(BytesIO(), 'HEIF', concurrency=4)
+    calls = native_writer_spy.heif_encoder_set_parameter.call_args_list
+    assert all(not call.args[1].startswith(b'x265:') for call in calls)
 
 
 @pytest.mark.parametrize('mode', ['RGB', 'RGBA', 'L', 'LA', '1'])

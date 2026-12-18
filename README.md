@@ -75,6 +75,10 @@ image.save('test.avif')
 Decoding errors are exposed as `HeifImagePlugin.HeifError`, with `code`,
 `subcode` and `message` fields.
 
+`HeifImagePlugin.DEFAULT_MAX_THREADS` limits threads for tile decoding and
+encoding. By default (`None`), it uses `PIL.AvifImagePlugin.DEFAULT_MAX_THREADS`
+if available, otherwise the CPU count. Set `0` to always use the CPU count.
+
 The plugin follows Pillow's `Image.MAX_IMAGE_PIXELS` error threshold. Set it to
 `None` to disable pixel and decoding memory limits; `0` rejects nonempty images.
 
@@ -91,7 +95,8 @@ sets the opening memory budget and ICC-profile cap. Each argument defaults to
 Downsampling defaults to `'best'`, which selects `'sharp-yuv'` for RGB/RGBA images
 with 4:2:0 subsampling when supported, and `'average'` otherwise.
 
-Encoder-specific parameters can be passed when saving:
+`concurrency` overrides `DEFAULT_MAX_THREADS` for one save. It limits the
+number of AVIF encoder threads or x265 worker threads for HEIC.
 
 ```python
 image.save(
@@ -177,6 +182,9 @@ in GitHub Actions after reviewing the tag and test results.
   1.19.0+ and for 4:2:0 with libheif 1.23.6+.
 * libheif 1.23.7+ now handles rotations, flips and crops. Fixed double rotation
   from cached EXIF and repeated cropping on decode retries.
+* Added `concurrency` support for HEIC encoding with x265.
+* Added `DEFAULT_MAX_THREADS` for tile decoding and encoding. It inherits
+  Pillow's AVIF thread setting when available.
 * Added saving of palette images (`P` and `PA` modes), including transparency.
 * Grayscale images with alpha (`LA` mode) are now encoded directly, without
   converting to RGBA on older libheif versions.

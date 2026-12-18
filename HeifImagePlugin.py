@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import sys
 from functools import lru_cache
 from io import BytesIO
 
@@ -14,8 +16,22 @@ from _heif_image_plugin.transformations import crop_heif_file as _crop_heif_file
 
 
 MAX_METADATA_BYTES = 50 * 1024 * 1024
+DEFAULT_MAX_THREADS = None
 use_native_transformations = libheif_version >= (1, 23, 7)
 is_buggy_orientation_save = libheif_version < (1, 19, 8)
+
+
+def _get_default_max_threads():
+    threads = DEFAULT_MAX_THREADS
+    if threads is None:
+        # Importing the AVIF plugin here would change Pillow's format registry.
+        avif = sys.modules.get('PIL.AvifImagePlugin')
+        threads = getattr(avif, 'DEFAULT_MAX_THREADS', 0)
+    if threads:
+        return threads
+    if hasattr(os, 'sched_getaffinity'):
+        return len(os.sched_getaffinity(0))
+    return os.cpu_count() or 1
 
 
 class HeifImageFile(ImageFile.ImageFile):
@@ -33,6 +49,7 @@ class HeifImageFile(ImageFile.ImageFile):
         try:
             heif_file = reader.open(
                 self.fp.read(), apply_transformations=apply_transformations,
+                decode_threads=_get_default_max_threads(),
                 max_pixels=max_pixels, max_metadata_bytes=max_metadata_bytes)
         except HeifError as e:
             raise SyntaxError(str(e))
@@ -171,9 +188,6 @@ def _save(im: Image.Image, fp: writer.Output, filename: str) -> None:
     else:
         native_params['chroma'] = str(subsampling)
 
-    if avif and info.get('concurrency') is not None:
-        native_params['threads'] = str(info['concurrency'])
-
     params = dict(info.get('encoder_params') or {})
     if is_svt and 'chroma' in params:
         raise ValueError('SVT encoder does not support chroma parameter')
@@ -200,6 +214,12 @@ def _save(im: Image.Image, fp: writer.Output, filename: str) -> None:
     except (TypeError, ValueError, OverflowError) as error:
         raise OSError('Invalid quality factor.') from error
 
+    concurrency = info.get('concurrency')
+    if concurrency is None:
+        concurrency = _get_default_max_threads()
+    if not isinstance(concurrency, int):
+        raise OSError('Concurrency must be an integer.')
+
     icc = info.get('icc_profile', im.info.get('icc_profile'))
     exif = info.get('exif', im.info.get('exif'))
     orientation = 1
@@ -222,7 +242,8 @@ def _save(im: Image.Image, fp: writer.Output, filename: str) -> None:
     try:
         writer.write(
             fp, im.tobytes(), im.size, channels=len(im.getbands()), avif=bool(avif),
-            encoder=encoder, quality=quality, downsampling=downsampling,
+            encoder=encoder, concurrency=concurrency,
+            quality=quality, downsampling=downsampling,
             encoder_params=native_params, icc_profile=icc, exif=exif,
             orientation=orientation)
     except HeifError as error:

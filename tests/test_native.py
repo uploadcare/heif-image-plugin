@@ -352,9 +352,32 @@ def test_decode_error_releases_image_handle_and_context(native_spy):
     native_spy.heif_context_free.assert_called_once()
 
 
+@pytest.mark.parametrize('threads, pillow_threads, expected', [
+    (None, None, 3),
+    (None, 0, 3),
+    (None, 5, 5),
+    (0, 5, 3),
+    (8, 5, 8),
+])
+def test_decode_threads(monkeypatch, native_spy, threads, pillow_threads, expected):
+    if pillow_threads is None:
+        monkeypatch.delitem(sys.modules, 'PIL.AvifImagePlugin', raising=False)
+    else:
+        avif = SimpleNamespace(DEFAULT_MAX_THREADS=pillow_threads)
+        monkeypatch.setitem(sys.modules, 'PIL.AvifImagePlugin', avif)
+    if threads is not None:
+        monkeypatch.setattr(HeifImagePlugin, 'DEFAULT_MAX_THREADS', threads)
+    monkeypatch.setattr(HeifImagePlugin.os, 'sched_getaffinity',
+                        lambda pid: {0, 2, 4}, raising=False)
+    with Image.open(respath('test3.heic')) as image:
+        image.load()
+    native_spy.heif_context_set_max_decoding_threads.assert_called_once_with(
+        mock.ANY, expected)
+
+
 @pytest.mark.parametrize('allow_truncated', [False, True])
 @pytest.mark.parametrize('native', [False, True])
-def test_strict_decoding_uses_flag_at_open_time(
+def test_decoding_keeps_strict_flag_and_refreshes_threads_on_retry(
         monkeypatch, native_spy, allow_truncated, native):
     monkeypatch.setattr(HeifImagePlugin, 'use_native_transformations', native)
     strict_values = []
@@ -367,9 +390,12 @@ def test_strict_decoding_uses_flag_at_open_time(
         return _native.lib.heif_decode_image(*args)
 
     native_spy.heif_decode_image.side_effect = decode
+    monkeypatch.setattr(HeifImagePlugin, 'DEFAULT_MAX_THREADS', 2)
     monkeypatch.setattr(ImageFile, 'LOAD_TRUNCATED_IMAGES', allow_truncated)
     image = Image.open(respath('test2.heic'))
+    monkeypatch.setattr(HeifImagePlugin, 'DEFAULT_MAX_THREADS', 8)
     monkeypatch.setattr(ImageFile, 'LOAD_TRUNCATED_IMAGES', not allow_truncated)
+    expected_threads = [mock.call(mock.ANY, 2)]
     if native:
         with pytest.raises(HeifError, match='Unsupported color conversion'):
             image.load()
@@ -377,6 +403,9 @@ def test_strict_decoding_uses_flag_at_open_time(
     else:
         image.load()
         assert strict_values == [int(not allow_truncated)] * 2
+        expected_threads.append(mock.call(mock.ANY, 8))
+    set_threads = native_spy.heif_context_set_max_decoding_threads
+    assert set_threads.call_args_list == expected_threads
 
 
 def test_fallback_updates_cached_exif_orientation(monkeypatch, native_spy):

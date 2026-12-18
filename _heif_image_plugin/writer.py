@@ -10,11 +10,32 @@ class Output(Protocol):
     def write(self, data: bytes) -> int | None: ...
 
 
+def _set_encoder_threads(encoder, descriptor, avif: bool, concurrency: int,
+                         params: dict[str, str]) -> None:
+    if not avif:
+        encoder_id = lib.heif_encoder_descriptor_get_id_name(descriptor)
+        if ffi.string(encoder_id) == b'x265':
+            params.setdefault('x265:pools', str(concurrency))
+            params.setdefault('x265:frame-threads', '1')
+        return
+
+    if 'threads' in params:
+        return
+
+    have_max = ffi.new('int *')
+    maximum = ffi.new('int *')
+    assert_success(lib.heif_encoder_parameter_integer_valid_values(
+        encoder, b'threads', ffi.NULL, have_max, ffi.NULL, maximum, ffi.NULL, ffi.NULL))
+    if have_max[0]:
+        concurrency = min(concurrency, maximum[0])
+    params['threads'] = str(concurrency)
+
+
 def write(fp: Output, data: bytes, size: tuple[int, int], *, channels: int,
           avif: bool, encoder: str | None, quality: int,
           downsampling: str, encoder_params: dict[str, str],
           icc_profile: bytes | None = None, exif: bytes | None = None,
-          orientation: int = 1) -> None:
+          orientation: int = 1, concurrency: int = 1) -> None:
     """Encode packed grayscale or RGB pixels, with an optional alpha channel.
 
     Samples use eight bits and rows are packed without padding.
@@ -54,6 +75,8 @@ def write(fp: Output, data: bytes, size: tuple[int, int], *, channels: int,
                 message=f'No {codec} encoder available for {encoder or "default"}')
         assert_success(lib.heif_context_get_encoder(
             context, descriptor, native_encoder))
+        _set_encoder_threads(native_encoder[0], descriptor, avif, concurrency,
+                             encoder_params)
         assert_success(lib.heif_encoder_set_lossy_quality(native_encoder[0], quality))
         for key, value in encoder_params.items():
             assert_success(lib.heif_encoder_set_parameter(

@@ -120,10 +120,13 @@ class HeifImage:
 
 
 def open(data: bytes, *, apply_transformations: bool = True,
+         decode_threads: int | None = None,
          max_pixels: int | None = None,
          max_metadata_bytes: int | None = None) -> HeifImage:
     """Open an image without decoding its pixels.
 
+    decode_threads: Maximum background threads for tile decoding.
+        None preserves the libheif default. 0 decodes tiles in the calling thread.
     max_pixels: Pixel cap and decoding memory budget of four bytes per pixel.
         None preserves native defaults; 0 disables these limits.
     max_metadata_bytes: Opening block/total memory and ICC-profile cap in bytes.
@@ -138,6 +141,8 @@ def open(data: bytes, *, apply_transformations: bool = True,
     out = ffi.new('struct heif_image_handle **')
     handle = None
     try:
+        if decode_threads is not None:
+            lib.heif_context_set_max_decoding_threads(context, decode_threads)
         with _security.opening_limits(context, max_pixels, max_metadata_bytes):
             assert_success(lib.heif_context_read_from_memory_without_copy(
                 context, buffer, len(data), ffi.NULL,

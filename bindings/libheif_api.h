@@ -84,6 +84,7 @@ void heif_deinit(void);
 enum heif_filetype_result heif_check_filetype(const uint8_t*, int);
 struct heif_context* heif_context_alloc(void);
 void heif_context_free(struct heif_context*);
+void heif_context_set_max_decoding_threads(struct heif_context*, int);
 void heif_context_set_maximum_image_size_limit(struct heif_context*, int);
 struct heif_error heif_context_read_from_memory_without_copy(
     struct heif_context*, const void*, size_t, const struct heif_reading_options*);
@@ -171,6 +172,8 @@ struct heif_error heif_context_get_encoder(
     struct heif_context*, const struct heif_encoder_descriptor*, struct heif_encoder**);
 void heif_encoder_release(struct heif_encoder*);
 struct heif_error heif_encoder_set_lossy_quality(struct heif_encoder*, int);
+struct heif_error heif_encoder_parameter_integer_valid_values(
+    struct heif_encoder*, const char*, int*, int*, int*, int*, int*, const int**);
 struct heif_error heif_encoder_set_parameter(struct heif_encoder*, const char*, const char*);
 struct heif_error heif_image_create(
     int, int, enum heif_colorspace, enum heif_chroma, struct heif_image**);
