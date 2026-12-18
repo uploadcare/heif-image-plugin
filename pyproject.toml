@@ -28,7 +28,7 @@ classifiers = [
     "Topic :: Multimedia :: Graphics",
 ]
 dependencies = [
-    "cffi>=1.15.1",
+    "cffi>=1.15.1; platform_python_implementation != 'PyPy'",
     "piexif>=1.1.3",
 ]
 
