@@ -4,14 +4,13 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
-from cffi import FFI
 from PIL import Image
 
 import HeifImagePlugin
 from _heif_image_plugin import _native, _security, reader, writer
 from _heif_image_plugin.errors import HeifError, assert_success
 
-from . import respath
+from . import library_proxy, respath
 
 
 @pytest.fixture
@@ -34,9 +33,7 @@ def test_security_getter_is_available_from_libheif_119():
 @pytest.mark.parametrize('max_pixels', [12345, 0, None])
 def test_memory_limits_estimate_budget_and_preserve_other_fields(
         context, max_pixels):
-    abi_context = _security.ffi.cast(
-        'struct heif_context*', int(_native.ffi.cast('uintptr_t', context)))
-    limits = _security._get_context_limits(abi_context)
+    limits = _security._get_context_limits(context)
     untouched = {
         name: getattr(limits, name) for name in (
             'version', 'max_number_of_tiles', 'max_bayer_pattern_pixels',
@@ -67,7 +64,7 @@ def test_legacy_pixel_limit_rounds_up_and_caps_dimension(
         monkeypatch, context, max_pixels, width):
     setter = mock.Mock()
     monkeypatch.setattr(_security, '_get_context_limits', None)
-    monkeypatch.setattr(_security, 'native_lib', SimpleNamespace(
+    monkeypatch.setattr(_security, 'lib', SimpleNamespace(
         heif_context_set_maximum_image_size_limit=setter))
 
     with _security.opening_limits(context, max_pixels):
@@ -88,7 +85,7 @@ def test_invalid_pixel_limit_does_not_change_context(
     getter = mock.Mock()
     setter = mock.Mock()
     monkeypatch.setattr(_security, '_get_context_limits', getter)
-    monkeypatch.setattr(_security, 'native_lib', SimpleNamespace(
+    monkeypatch.setattr(_security, 'lib', SimpleNamespace(
         heif_context_set_maximum_image_size_limit=setter))
 
     with pytest.raises(error):
@@ -219,7 +216,7 @@ def test_invalid_security_budget_does_not_change_context(
 def test_legacy_opening_budget_keeps_pixel_fallback(monkeypatch, context, max_pixels):
     setter = mock.Mock()
     monkeypatch.setattr(_security, '_get_context_limits', None)
-    monkeypatch.setattr(_security, 'native_lib', SimpleNamespace(
+    monkeypatch.setattr(_security, 'lib', SimpleNamespace(
         heif_context_set_maximum_image_size_limit=setter))
     with _security.opening_limits(context, max_pixels, 4096):
         pass
@@ -243,9 +240,7 @@ def test_pillow_limits_apply_before_parsing_and_through_metadata_extraction(
     contexts = []
 
     def record(context):
-        abi_context = _security.ffi.cast(
-            'struct heif_context*', int(_native.ffi.cast('uintptr_t', context)))
-        limits = _security._get_context_limits(abi_context)
+        limits = _security._get_context_limits(context)
         snapshots.append((limits.max_image_size_pixels,
                           limits.max_memory_block_size,
                           limits.max_color_profile_size,
@@ -260,8 +255,7 @@ def test_pillow_limits_apply_before_parsing_and_through_metadata_extraction(
         record(contexts[0])
         return read_metadata(handle)
 
-    proxy = SimpleNamespace(**{name: getattr(reader.lib, name)
-                               for name in dir(reader.lib) if not name.startswith('_')})
+    proxy = library_proxy(reader.lib)
     proxy.heif_context_read_from_memory_without_copy = read
     monkeypatch.setattr(reader, 'lib', proxy)
     monkeypatch.setattr(reader, 'read_metadata', metadata)
@@ -310,31 +304,17 @@ def test_opening_rejects_oversized_metadata(monkeypatch, kind, max_metadata_byte
 @pytest.mark.skipif(_security._get_context_limits is None,
                     reason='Requires libheif security-limits API')
 def test_opening_rejects_oversized_xmp(monkeypatch):
-    abi = FFI()
-    abi.cdef('''
-        struct heif_context;
-        struct heif_image_handle;
-        struct heif_error { int code; int subcode; const char* message; };
-        struct heif_error heif_context_add_XMP_metadata(
-            struct heif_context*, const struct heif_image_handle*, const void*, int);
-    ''')
-    lib = abi.dlopen(_security._libheif.__file__)
     payload = b'<x:xmpmeta>' + b' ' * 4096 + b'</x:xmpmeta>'
     native_encode = writer.lib.heif_context_encode_image
 
     def encode(context, image, encoder, options, handle):
         result = native_encode(context, image, encoder, options, handle)
         assert_success(result)
-        abi_context = abi.cast('struct heif_context*',
-                               int(_native.ffi.cast('uintptr_t', context)))
-        abi_handle = abi.cast('struct heif_image_handle*',
-                              int(_native.ffi.cast('uintptr_t', handle[0])))
-        assert_success(lib.heif_context_add_XMP_metadata(
-            abi_context, abi_handle, payload, len(payload)))
+        assert_success(_native.lib.heif_context_add_XMP_metadata(
+            context, handle[0], payload, len(payload)))
         return result
 
-    proxy = SimpleNamespace(**{name: getattr(writer.lib, name)
-                               for name in dir(writer.lib) if not name.startswith('_')})
+    proxy = library_proxy(writer.lib)
     proxy.heif_context_encode_image = encode
     monkeypatch.setattr(writer, 'lib', proxy)
     output = BytesIO()

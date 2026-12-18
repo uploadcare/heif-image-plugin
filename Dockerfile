@@ -66,11 +66,9 @@ FROM libheif-${STACK} AS development
 
 ARG PILLOW=latest
 
-COPY --parents pyproject.toml setup.py bindings/ ./
-# Install the binary extension in site-packages. When /src is mounted,
-# extend_path lets the local Python package import the installed native extension.
-ENV HEIF_IMAGE_PLUGIN_EXTEND_PATH=1
+COPY pyproject.toml ./
 RUN --mount=type=cache,target=/root/.cache/pip \
-    mkdir _heif_image_plugin \
-    && touch README.md HeifImagePlugin.py _heif_image_plugin/__init__.py \
-    && pip install --group dev-pillow-${PILLOW} .
+    pip install --group dev-pillow-${PILLOW} cffi piexif
+
+# Generate bindings from the checkout mounted at /src.
+CMD ["sh", "-c", "python bindings/build.py && exec bash"]

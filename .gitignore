@@ -1,8 +1,9 @@
 __pycache__
-/dist/**/
+/dist/
 /coverage.xml
 /.coverage
 *.egg-info
 /build
 _heif_image_plugin/_libheif.*
+_heif_image_plugin/_abi.py
 /.dockerignore

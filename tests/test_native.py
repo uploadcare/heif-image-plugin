@@ -1,5 +1,7 @@
-import builtins
+import ctypes.util
 import gc
+import shutil
+import subprocess
 import sys
 import sysconfig
 from pathlib import Path
@@ -14,13 +16,55 @@ from _heif_image_plugin import _native, reader
 from _heif_image_plugin.errors import HeifError
 from _heif_image_plugin.transformations import crop_heif_file
 
-from . import respath
+from . import library_proxy, respath
 
 
 @pytest.mark.skipif(not sysconfig.get_config_var('Py_GIL_DISABLED'),
                     reason='Requires free-threaded Python')
 def test_free_threaded_python_runs_without_gil():
     assert not sys._is_gil_enabled(), 'GIL is enabled'
+
+
+@pytest.mark.parametrize('platform, name', [
+    ('linux', 'libheif.so.1'), ('win32', 'libheif.dll'), ('darwin', 'libheif.1.dylib'),
+])
+def test_system_library_without_brew(monkeypatch, platform, name):
+    monkeypatch.setattr(sys, 'platform', platform)
+    monkeypatch.setattr(shutil, 'which', mock.Mock(return_value=None))
+    assert _native._system_library() == name
+
+
+@pytest.mark.parametrize('prefix', [
+    '/opt/homebrew/opt/libheif', '/usr/local/opt/libheif',
+])
+def test_homebrew_library(monkeypatch, prefix):
+    monkeypatch.setattr(sys, 'platform', 'darwin')
+    monkeypatch.setattr(shutil, 'which', mock.Mock(return_value='/brew/bin/brew'))
+    lookup = mock.Mock(return_value=prefix + '\n')
+    monkeypatch.setattr(subprocess, 'check_output', lookup)
+    assert _native._system_library() == str(Path(prefix) / 'lib/libheif.1.dylib')
+    assert lookup.call_args.args[0] == ['/brew/bin/brew', '--prefix',
+                                        '--installed', 'libheif']
+
+
+def test_missing_homebrew_libheif_uses_system_search(monkeypatch):
+    monkeypatch.setattr(sys, 'platform', 'darwin')
+    monkeypatch.setattr(shutil, 'which', mock.Mock(return_value='/brew/bin/brew'))
+    monkeypatch.setattr(subprocess, 'check_output', mock.Mock(
+        side_effect=subprocess.CalledProcessError(1, 'brew'),
+    ))
+    assert _native._system_library() == 'libheif.1.dylib'
+
+
+@pytest.mark.parametrize('found, expected', [
+    ('libheif.so.1', 'libheif.so.1'), (None, 'libheif.so'),
+])
+def test_system_library_on_freebsd(monkeypatch, found, expected):
+    monkeypatch.setattr(sys, 'platform', 'freebsd14')
+    lookup = mock.Mock(return_value=found)
+    monkeypatch.setattr(ctypes.util, 'find_library', lookup)
+    assert _native._system_library() == expected
+    lookup.assert_called_once_with('heif')
 
 
 @pytest.fixture
@@ -32,20 +76,10 @@ def bundled(monkeypatch):
 
 @pytest.fixture
 def import_native(monkeypatch):
-    original_import = builtins.__import__
-    extension = SimpleNamespace(
-        ffi=mock.Mock(),
-        lib=SimpleNamespace(
-            heif_get_version_number=mock.Mock(return_value=0x01170000)),
-    )
-    extension_import = mock.Mock(return_value=extension)
-
-    def intercept(name, *args, **kwargs):
-        if name == '_libheif':
-            return extension_import()
-        return original_import(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, '__import__', intercept)
+    ffi = mock.Mock()
+    ffi.dlopen.return_value.heif_get_version_number.return_value = 0x01170000
+    monkeypatch.setitem(sys.modules, '_heif_image_plugin._abi',
+                        SimpleNamespace(ffi=ffi))
 
     def execute():
         namespace = {'__package__': '_heif_image_plugin'}
@@ -53,7 +87,7 @@ def import_native(monkeypatch):
         exec(compile(source, _native.__file__, 'exec'), namespace)
         return namespace
 
-    return execute, extension_import, extension
+    return execute, ffi
 
 
 def test_bundled_library_loading_requires_only_loader_api(bundled):
@@ -72,23 +106,24 @@ def test_bundled_load_error_warns_and_uses_system(bundled):
 def test_absent_bundle_imports_system_without_preloading(
         monkeypatch, import_native):
     monkeypatch.setitem(sys.modules, 'libheif_binary', None)
-    execute, extension_import, _ = import_native
+    execute, ffi = import_native
     namespace = execute()
     assert namespace['_library_handle'] is None
-    assert namespace['lib'] is extension_import.return_value.lib
+    assert namespace['lib'] is ffi.dlopen.return_value
 
 
 @pytest.mark.parametrize('bundled_library', [False, True])
 @pytest.mark.parametrize('version, expected', [
     (0x01100200, None), (0x01110000, (1, 17, 0)), (0x01170000, (1, 23, 0)),
 ])
-def test_loaded_extension_version_is_checked(
+def test_loaded_library_version_is_checked(
         monkeypatch, bundled, import_native, bundled_library, version, expected):
     module = bundled
     if not bundled_library:
         monkeypatch.setitem(sys.modules, 'libheif_binary', None)
-    execute, extension_import, extension = import_native
-    extension.lib.heif_get_version_number.return_value = version
+    execute, ffi = import_native
+    module.load_library.return_value._handle = 42
+    ffi.dlopen.return_value.heif_get_version_number.return_value = version
     if expected is None:
         with pytest.raises(ImportError):
             execute()
@@ -97,13 +132,16 @@ def test_loaded_extension_version_is_checked(
         assert namespace['libheif_version'] == expected
         assert namespace['_library_handle'] is (
             module.load_library.return_value if bundled_library else None)
+        if bundled_library:
+            ffi.cast.assert_called_once_with('void *', 42)
+            ffi.dlopen.assert_called_once_with(ffi.cast.return_value)
 
 
 def test_unresolved_import_preserves_cause(monkeypatch, import_native):
     monkeypatch.setitem(sys.modules, 'libheif_binary', None)
-    execute, extension_import, _ = import_native
-    error = ImportError('missing dependency')
-    extension_import.side_effect = error
+    execute, ffi = import_native
+    error = OSError('missing dependency')
+    ffi.dlopen.side_effect = error
     with pytest.raises(ImportError) as caught:
         execute()
     assert caught.value.__cause__ is error
@@ -111,12 +149,7 @@ def test_unresolved_import_preserves_cause(monkeypatch, import_native):
 
 @pytest.fixture
 def native_spy(monkeypatch):
-    attributes = {}
-    for name in dir(reader.lib):
-        if not name.startswith('_'):
-            value = getattr(reader.lib, name)
-            attributes[name] = mock.Mock(wraps=value) if callable(value) else value
-    proxy = SimpleNamespace(**attributes)
+    proxy = library_proxy(reader.lib, spy=True)
     monkeypatch.setattr(reader, 'lib', proxy)
     return proxy
 

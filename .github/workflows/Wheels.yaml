@@ -1,0 +1,328 @@
+name: Wheels
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build sdist and universal wheel
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Build wheel from sdist
+        run: |
+          python -m pip install build
+          python -m build
+
+      - name: Check release tag
+        if: github.ref_type == 'tag'
+        run: |
+          test -s "dist/heif_image_plugin-${GITHUB_REF_NAME#v}.tar.gz"
+          test -s "dist/heif_image_plugin-${GITHUB_REF_NAME#v}-py3-none-any.whl"
+
+      - uses: actions/attest@v4
+        id: sdist
+        with:
+          subject-path: dist/*.tar.gz
+      - uses: actions/attest@v4
+        id: wheel
+        with:
+          subject-path: dist/*.whl
+      - name: Save provenance alongside each distribution
+        env:
+          SDIST_BUNDLE: ${{ steps.sdist.outputs.bundle-path }}
+          WHEEL_BUNDLE: ${{ steps.wheel.outputs.bundle-path }}
+        run: |
+          sdist=(dist/*.tar.gz)
+          wheel=(dist/*.whl)
+          cp "$SDIST_BUNDLE" "${sdist[0]}.bundle"
+          cp "$WHEEL_BUNDLE" "${wheel[0]}.bundle"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: distributions
+          path: dist/
+          if-no-files-found: error
+
+  test-glibc:
+    name: Test manylinux ${{ matrix.platform.arch }} / ${{ matrix.runtime.stack }} ${{ matrix.runtime.libheif }} / Pillow ${{ matrix.runtime.pillow || 'latest' }}
+    needs: build
+    runs-on: ${{ matrix.platform.runner }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+        runtime:
+          - { stack: system }
+          - { stack: bundled, libheif: '1.17.6.5' }
+          - { stack: bundled, libheif: '1.18.*' }
+          - { stack: bundled, libheif: '1.19.*' }
+          - { stack: bundled, libheif: '1.20.*' }
+          - { stack: bundled, libheif: '1.21.*' }
+          - { stack: bundled, libheif: '1.22.*' }
+          - { stack: bundled, libheif: '1.23.*' }
+          - { stack: ucare, libheif: '1.23.6-4cb45de-4b4baf2' }
+          - { stack: ucare, libheif: '1.23.6-4cb45de-4b4baf2', pillow: prod }
+        exclude:
+          - platform: { arch: arm64 }
+            runtime: { pillow: prod }
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - &download-distributions
+        uses: actions/download-artifact@v8
+        with:
+          name: distributions
+          path: wheels
+
+      - if: matrix.runtime.stack == 'system'
+        name: Install system libheif
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            libheif1 \
+            libheif-plugin-libde265 libheif-plugin-x265 libheif-plugin-aomenc
+
+      - if: matrix.runtime.stack == 'bundled'
+        name: Install bundled libheif
+        run: |
+          pip install "libheif-binary==${{ matrix.runtime.libheif }}"
+
+      - if: matrix.runtime.stack == 'ucare'
+        name: Install Uploadcare libheif
+        run: |
+          BUCKET=https://uploadcare-packages.s3.amazonaws.com
+          curl -fLO "$BUCKET/libheif/libheif-uc_${{ matrix.runtime.libheif }}_$(dpkg --print-architecture).deb"
+          sudo apt-get update
+          sudo apt-get remove -y libheif1
+          sudo apt-get install --no-install-recommends -y ./*.deb
+          rm *.deb
+
+      - if: matrix.runtime.pillow == 'prod'
+        name: Install Pillow-SIMD build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            build-essential libffi-dev libjpeg-dev libpng-dev libtiff-dev liblcms2-dev
+
+      - name: Install plugin and test dependencies
+        env:
+          PIP_ARGS: >-
+            ${{ matrix.runtime.pillow == 'prod'
+                && '--group dev-pillow-prod'
+                || '--group dev-pillow-latest --only-binary=pillow' }}
+        run: |
+          pip install --upgrade 'pip>=25.1'
+          pip install $PIP_ARGS wheels/*.whl
+          rm -rf HeifImagePlugin.py _heif_image_plugin
+
+      - name: Check ABI declarations against libheif headers
+        if: matrix.runtime.stack == 'bundled'
+        run: python -m bindings.check_abi
+
+      - name: Check bundled libheif version
+        if: matrix.runtime.stack == 'bundled'
+        run: python -I .github/scripts/check-bundled.py
+
+      - name: Test
+        run: make test
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v7
+        with:
+          files: coverage.xml
+          token: ${{ secrets.CODECOV_TOKEN }}
+          verbose: true
+
+
+  test-musl:
+    name: Test musllinux ${{ matrix.platform.arch }}
+    needs: build
+    runs-on: ${{ matrix.platform.runner }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v7
+      - *download-distributions
+      - name: Install and test wheel
+        run: |
+          docker run --rm -v ".:/src" -w /src mirror.gcr.io/library/python:3.12-alpine sh -ec '
+            pip install --upgrade "pip>=25.1"
+            apk add --no-cache gcc musl-dev
+            sh .github/scripts/test-wheel.sh wheels/*.whl
+          '
+      - uses: codecov/codecov-action@v7
+        with:
+          files: coverage.xml
+          token: ${{ secrets.CODECOV_TOKEN }}
+          verbose: true
+
+  test-macos:
+    name: Test macOS arm64 and amd64
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - *download-distributions
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          architecture: arm64
+      - run: bash .github/scripts/test-macos.sh arm64
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - run: bash .github/scripts/test-macos.sh x86_64
+
+  test-homebrew:
+    name: Test macOS arm64 / Homebrew
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - *download-distributions
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Install wheel without libheif
+        run: |
+          python -m pip install --upgrade 'pip>=25.1'
+          python -m pip install --group dev-pillow-latest wheels/*.whl
+          rm -rf HeifImagePlugin.py _heif_image_plugin
+      - run: brew install libheif
+      - run: make test
+      - uses: codecov/codecov-action@v7
+        with:
+          files: coverage.xml
+          token: ${{ secrets.CODECOV_TOKEN }}
+
+  test-windows:
+    name: Test Windows ${{ matrix.arch == 'x64' && 'amd64' || matrix.arch }}
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-2022, arch: x64 }
+          - { runner: windows-11-arm, arch: arm64 }
+    steps:
+      - uses: actions/checkout@v7
+      - *download-distributions
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          architecture: ${{ matrix.arch }}
+      - name: Test installed wheel
+        shell: bash
+        run: |
+          python -m pip install --upgrade 'pip>=25.1'
+          sh .github/scripts/test-wheel.sh wheels/*.whl
+
+  test-python:
+    needs: build
+    name: Test wheel / Python ${{ matrix.python-version }} / ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.9', '3.10', '3.11', '3.12', '3.13', '3.14', '3.15', 'pypy3.11-v7.3.x', 'pypy3.12-v8.0.x', '3.14t', '3.15t']
+        runner: [ubuntu-24.04]
+        include:
+          - { python-version: '3.15', runner: ubuntu-24.04-arm }
+          - { python-version: 'pypy3.12-v8.0.x', runner: ubuntu-24.04-arm }
+          - { python-version: '3.15t', runner: ubuntu-24.04-arm }
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - *download-distributions
+      - name: Install wheel and test dependencies
+        run: |
+          python -m pip install --upgrade 'pip>=25.1'
+          wheel=(wheels/*.whl)
+          python -m pip install --only-binary=:all: --group dev-pillow-latest "${wheel[0]}[libheif]"
+          rm -rf HeifImagePlugin.py _heif_image_plugin
+      - name: Check bundled library loaded
+        run: python -I .github/scripts/check-bundled.py
+      - run: make test
+
+  check:
+    name: Check distributions and convert attestations
+    if: github.event_name != 'push' || github.ref_type != 'tag' || !github.event.created
+    needs: &tests [test-glibc, test-musl, test-macos, test-homebrew, test-windows, test-python]
+    runs-on: ubuntu-24.04
+    steps:
+      - *download-distributions
+      - &release-python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - &prepare
+        name: Prepare distributions for PyPI
+        shell: bash
+        run: |
+          files=(wheels/*)
+          test "${#files[@]}" -eq 4
+          sources=(wheels/heif_image_plugin-*.tar.gz)
+          prefix=${sources[0]%.tar.gz}
+          python -m pip install pypi-attestations twine
+          python -m twine check --strict "$prefix.tar.gz" "$prefix-py3-none-any.whl"
+          mkdir dist
+          for package in "$prefix.tar.gz" "$prefix-py3-none-any.whl"; do
+              test -s "$package"
+              test -s "$package.bundle"
+              python -m pypi_attestations convert --output-file "dist/${package##*/}.slsa.attestation" "$package.bundle"
+              mv "$package" dist/
+          done
+
+  publish:
+    name: Publish to PyPI
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.created
+    needs: *tests
+    runs-on: ubuntu-24.04
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - *download-distributions
+      - *release-python
+      - *prepare
+      - uses: pypa/gh-action-pypi-publish@release/v1
