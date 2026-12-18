@@ -425,9 +425,12 @@ def test_save_preserves_displayed_exif_orientation(orientation, as_object, avif)
         assert 274 not in stored_exif
     finally:
         raw.close()
-    result = compare_with_original(fp, expected if legacy else image)
-    assert result.getexif().get(274) == (
-        orientation if not legacy and orientation != 1 else None)
+    native = HeifImagePlugin.libheif_version >= (1, 23, 7)
+    result = compare_with_original(fp, expected if legacy or native else image)
+    if legacy or orientation == 1:
+        assert result.getexif().get(274) is None
+    else:
+        assert result.getexif()[274] == (1 if native else orientation)
     assert result.getexif()[315] == 'Native writer'
     transformed = ImageOps.exif_transpose(result)
     assert transformed.size == expected.size

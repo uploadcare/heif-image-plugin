@@ -6,6 +6,7 @@ import pytest
 from PIL import Image, ImageCms, ImageFile, ImageOps, UnidentifiedImageError
 
 from _heif_image_plugin import reader
+from _heif_image_plugin._native import libheif_version
 from _heif_image_plugin.errors import HeifError
 from _heif_image_plugin.transformations import Transformations
 from HeifImagePlugin import check_heif_magic
@@ -148,15 +149,17 @@ def test_orientation(orientation, orientation_ref_image):
     exif = image.getexif()
     assert 0x0112 in exif
 
-    # And this orientation should be the same as in filename
-    assert exif[0x0112] == orientation
+    native = libheif_version >= (1, 23, 7)
+    assert exif[0x0112] == (1 if native else orientation)
 
     # Transposed image shoud be Landscape
     transposed = ImageOps.exif_transpose(image)
     assert transposed.size == (600, 450)
 
-    # Image should change after transposition
-    if orientation != 1:
+    if native:
+        assert image.size == transposed.size
+        assert image.tobytes() == transposed.tobytes()
+    elif orientation != 1:
         assert image != transposed
 
     # The average diff between transposed and original image should be small

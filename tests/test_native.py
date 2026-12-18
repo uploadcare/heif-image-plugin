@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
-from PIL import Image, ImageFile
+from PIL import Image, ImageFile, ImageOps
 
 import HeifImagePlugin
 from _heif_image_plugin import _native, reader
@@ -353,8 +353,10 @@ def test_decode_error_releases_image_handle_and_context(native_spy):
 
 
 @pytest.mark.parametrize('allow_truncated', [False, True])
+@pytest.mark.parametrize('native', [False, True])
 def test_strict_decoding_uses_flag_at_open_time(
-        monkeypatch, native_spy, allow_truncated):
+        monkeypatch, native_spy, allow_truncated, native):
+    monkeypatch.setattr(HeifImagePlugin, 'use_native_transformations', native)
     strict_values = []
 
     def decode(*args):
@@ -368,8 +370,30 @@ def test_strict_decoding_uses_flag_at_open_time(
     monkeypatch.setattr(ImageFile, 'LOAD_TRUNCATED_IMAGES', allow_truncated)
     image = Image.open(respath('test2.heic'))
     monkeypatch.setattr(ImageFile, 'LOAD_TRUNCATED_IMAGES', not allow_truncated)
-    image.load()
-    assert strict_values == [int(not allow_truncated)] * 2
+    if native:
+        with pytest.raises(HeifError, match='Unsupported color conversion'):
+            image.load()
+        assert strict_values == [int(not allow_truncated)]
+    else:
+        image.load()
+        assert strict_values == [int(not allow_truncated)] * 2
+
+
+def test_fallback_updates_cached_exif_orientation(monkeypatch, native_spy):
+    monkeypatch.setattr(HeifImagePlugin, 'use_native_transformations', False)
+    native_spy.heif_decode_image.side_effect = [
+        HeifError(code=4, subcode=3003, message='Unsupported color conversion'),
+        mock.DEFAULT,
+    ]
+    with Image.open(respath('test3.heic')) as image:
+        exif = image.getexif()
+        assert exif[274] == 6
+        exif[315] = 'Edited artist'
+        image.load()
+        assert image.size == (3024, 4032)
+        assert exif[274] == 1
+        assert image.getexif()[315] == 'Edited artist'
+        assert ImageOps.exif_transpose(image).size == image.size
 
 
 def test_error_fields_and_classification_are_preserved():

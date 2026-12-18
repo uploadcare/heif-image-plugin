@@ -30,7 +30,9 @@ def open_with_custom_meta(path, *, exif_data=None, exif=None, crop=None, orienta
             heif.transformations.crop = crop
         return heif
 
-    with mock.patch('_heif_image_plugin.reader.open') as open_mock:
+    # These synthetic transformations exist only in the plugin, not in the file.
+    with mock.patch('HeifImagePlugin.use_native_transformations', False), \
+            mock.patch('_heif_image_plugin.reader.open') as open_mock:
         open_mock.side_effect = my_heif_open
         image = Image.open(path)
         assert open_mock.called
@@ -79,6 +81,26 @@ def test_orientation_and_exif_with_rotation():
 
     assert 'exif' in image.info
     assert image.getexif()[274] == 1
+
+
+@pytest.mark.parametrize('native', [False, True])
+def test_container_rotation_overrides_conflicting_exif(native, monkeypatch):
+    monkeypatch.setattr('HeifImagePlugin.use_native_transformations', native)
+    path = respath('orientation', 'Landscape_6.heic')
+    with Image.open(path) as original:
+        expected = ImageOps.exif_transpose(original)
+
+    exif = Image.Exif()
+    exif[274] = 8
+    exif[315] = 'Artist'
+    with mock.patch('_heif_image_plugin.reader.read_metadata',
+                    return_value=[{'type': 'Exif', 'data': exif.tobytes()}]):
+        with Image.open(path) as image:
+            assert image.getexif()[274] == (1 if native else 6)
+            assert image.getexif()[315] == 'Artist'
+            actual = ImageOps.exif_transpose(image)
+            assert actual.size == expected.size
+            assert actual.tobytes() == expected.tobytes()
 
 
 def test_orientation_and_exif_without_rotation():
@@ -163,6 +185,10 @@ def test_file_transformations_match_libheif():
         transformed.mode, transformed.size, transformed.data, 'raw',
         (transformed.mode, transformed.stride))
     assert ImageOps.exif_transpose(pixels) == expected
+    if libheif_version >= (1, 23, 7):
+        with Image.open(respath('tree-with-transforms.avif'), formats=['HEIF']) as img:
+            assert img.size == expected.size
+            assert img.tobytes() == expected.tobytes()
 
 
 @pytest.mark.xfail(

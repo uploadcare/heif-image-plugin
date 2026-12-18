@@ -14,6 +14,8 @@ from _heif_image_plugin.transformations import crop_heif_file as _crop_heif_file
 
 
 MAX_METADATA_BYTES = 50 * 1024 * 1024
+use_native_transformations = libheif_version >= (1, 23, 7)
+is_buggy_orientation_save = libheif_version < (1, 19, 8)
 
 
 class HeifImageFile(ImageFile.ImageFile):
@@ -35,11 +37,11 @@ class HeifImageFile(ImageFile.ImageFile):
         except HeifError as e:
             raise SyntaxError(str(e))
         _extract_heif_exif(heif_file)
+        heif_file = _rotate_heif_file(heif_file)
 
         if apply_transformations:
             self._size = heif_file.size
         else:
-            heif_file = _rotate_heif_file(heif_file)
             self._size = heif_file.transformations.crop[2:4]
 
         if hasattr(self, "_mode"):
@@ -71,7 +73,7 @@ class HeifImageFile(ImageFile.ImageFile):
     def _open(self):
         self.tile = []
         self._load_truncated_images = ImageFile.LOAD_TRUNCATED_IMAGES
-        self.heif_file = self._open_heif_file(False)
+        self.heif_file = self._open_heif_file(use_native_transformations)
 
     def load(self):
         heif_file, self.heif_file = self.heif_file, None
@@ -81,12 +83,18 @@ class HeifImageFile(ImageFile.ImageFile):
                     heif_file = heif_file.load(
                         strict_decoding=not self._load_truncated_images)
                 except HeifError as e:
-                    if e != Errors.unsupported_color_conversion:
+                    if (heif_file.apply_transformations
+                            or e != Errors.unsupported_color_conversion):
                         raise
                     # Unsupported feature: Unsupported color conversion
                     # https://github.com/strukturag/libheif/issues/1273
                     self.fp.seek(0)
-                    heif_file = self._open_heif_file(True).load(
+                    previous_exif = heif_file.exif
+                    heif_file = self._open_heif_file(True)
+                    if self._exif is not None and heif_file.exif != previous_exif:
+                        # Preserve edits to other tags made before load().
+                        self._exif[ExifTags.Base.Orientation] = 1
+                    heif_file = heif_file.load(
                         strict_decoding=not self._load_truncated_images)
             except HeifError as e:
                 # Ignore EOF error and return blank image otherwise
@@ -97,7 +105,8 @@ class HeifImageFile(ImageFile.ImageFile):
             self.load_prepare()
 
             if heif_file.data:
-                heif_file = _crop_heif_file(heif_file)
+                if not heif_file.apply_transformations:
+                    heif_file = _crop_heif_file(heif_file)
                 self.frombytes(heif_file.data, "raw", (self.mode, heif_file.stride))
 
             heif_file.data = None
@@ -107,9 +116,6 @@ class HeifImageFile(ImageFile.ImageFile):
 
 def check_heif_magic(data):
     return reader.check(data)
-
-
-is_buggy_orientation_save = libheif_version < (1, 19, 8)
 
 
 @lru_cache()

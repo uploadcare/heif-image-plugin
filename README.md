@@ -175,6 +175,8 @@ in GitHub Actions after reviewing the tag and test results.
   when possible, and `average` otherwise.
 * Enabled bilinear chroma upsampling during decoding for 4:2:2 with libheif
   1.19.0+ and for 4:2:0 with libheif 1.23.6+.
+* libheif 1.23.7+ now handles rotations, flips and crops. Fixed double rotation
+  from cached EXIF and repeated cropping on decode retries.
 * Added saving of palette images (`P` and `PA` modes), including transparency.
 * Grayscale images with alpha (`LA` mode) are now encoded directly, without
   converting to RGBA on older libheif versions.

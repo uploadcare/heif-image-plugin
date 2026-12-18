@@ -50,12 +50,13 @@ def rotate_heif_file(heif):
     This is not aligned with other formats behavior and we MUST fix EXIF after
     loading to prevent unexpected rotation after re-saving in other formats.
 
-    And we come up to there is no reasons to force rotation of HEIF images
-    after loading since we need update EXIF anyway.
+    If libheif applies the transformation, reset EXIF to avoid a second rotation.
     """
     orientation = heif.transformations.orientation_tag
     if not (1 <= orientation <= 8):
         return heif
+    if heif.apply_transformations:
+        orientation = 1
 
     exif = {'0th': {piexif.ImageIFD.Orientation: orientation}}
     if heif.exif:
