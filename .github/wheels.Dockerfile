@@ -9,10 +9,11 @@ ARG BASE
 ENV PATH="/opt/python/cp39-cp39/bin:${PATH}"
 WORKDIR /src
 
-COPY . ./
+COPY source/*.tar.gz /sdist/
+COPY .github/scripts/check-wheel.py .github/scripts/
 
 RUN CFLAGS=$(python -c 'import sysconfig; print(sysconfig.get_config_var("CFLAGS"))') \
-    && CFLAGS="${CFLAGS} -g0" python -m pip wheel --no-deps --wheel-dir /unrepaired . \
+    && CFLAGS="${CFLAGS} -g0" python -m pip wheel --no-deps --wheel-dir /unrepaired /sdist/*.tar.gz \
     && case "$BASE" in \
         manylinux) platform="manylinux_2_28_$(uname -m)" ;; \
         musllinux) platform="musllinux_1_2_$(uname -m)" ;; \

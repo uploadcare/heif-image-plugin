@@ -1,8 +1,6 @@
 # heif-image-plugin
 
-[![Linux](https://github.com/uploadcare/heif-image-plugin/actions/workflows/Linux.yaml/badge.svg)](https://github.com/uploadcare/heif-image-plugin/actions/workflows/Linux.yaml)
-[![macOS](https://github.com/uploadcare/heif-image-plugin/actions/workflows/MacOS.yaml/badge.svg)](https://github.com/uploadcare/heif-image-plugin/actions/workflows/MacOS.yaml)
-[![Python](https://github.com/uploadcare/heif-image-plugin/actions/workflows/Python.yaml/badge.svg)](https://github.com/uploadcare/heif-image-plugin/actions/workflows/Python.yaml)
+[![Wheels](https://github.com/uploadcare/heif-image-plugin/actions/workflows/Wheels.yaml/badge.svg)](https://github.com/uploadcare/heif-image-plugin/actions/workflows/Wheels.yaml)
 [![coverage](https://img.shields.io/codecov/c/gh/uploadcare/heif-image-plugin)](https://app.codecov.io/gh/uploadcare/heif-image-plugin)
 [![Py Versions](https://img.shields.io/pypi/pyversions/heif-image-plugin)](https://pypi.org/project/heif-image-plugin/)
 [![license](https://img.shields.io/github/license/uploadcare/heif-image-plugin)](https://github.com/uploadcare/heif-image-plugin/blob/main/LICENSE)
@@ -148,21 +146,18 @@ pip install --no-build-isolation .
 ## Releases
 
 Update the version in `pyproject.toml` and the changelog, commit, and push.
-Wait for CI to pass, then download the wheels, build the source distribution,
-and check the release files:
+After CI passes, push a new tag matching the version, for example:
 
-```bash
-make -C dist prepare
+```sh
+git tag v0.9.0
+git push origin v0.9.0
 ```
 
-Files are saved in `dist/<version>/`. Upload them to PyPI locally:
-
-```bash
-make -C dist upload
-```
-
-These commands require Python 3.11+, `build`, `twine`, and an authenticated
-GitHub CLI (`gh`).
+The Wheels workflow builds all wheels from a single source distribution,
+runs the tests, and publishes the source distribution and wheels to PyPI
+with their attestations.
+Publishing requires a PyPI trusted publisher for `uploadcare/heif-image-plugin`,
+workflow `Wheels.yaml`, and GitHub environment `pypi`.
 
 
 ## Changelog
