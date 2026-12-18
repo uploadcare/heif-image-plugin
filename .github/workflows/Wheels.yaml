@@ -31,7 +31,7 @@ jobs:
           if-no-files-found: error
 
   test-glibc:
-    name: Test manylinux ${{ matrix.platform.arch == 'x86_64' && 'amd64' || 'arm64' }} / ${{ matrix.runtime.stack }} ${{ matrix.runtime.libheif }} / Pillow ${{ matrix.runtime.pillow || 'latest' }}
+    name: Test manylinux ${{ matrix.platform.arch }} / ${{ matrix.runtime.stack }} ${{ matrix.runtime.libheif }} / Pillow ${{ matrix.runtime.pillow || 'latest' }}
     needs: build
     runs-on: ${{ matrix.platform.runner }}
     timeout-minutes: 5
@@ -39,8 +39,8 @@ jobs:
       fail-fast: false
       matrix:
         platform:
-          - { arch: x86_64, runner: ubuntu-24.04 }
-          - { arch: aarch64, runner: ubuntu-24.04-arm }
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
         runtime:
           - { stack: system }
           - { stack: bundled, libheif: '1.17.6.5' }
@@ -53,7 +53,7 @@ jobs:
           - { stack: ucare, libheif: '1.23.6-4cb45de-4b4baf2' }
           - { stack: ucare, libheif: '1.23.6-4cb45de-4b4baf2', pillow: prod }
         exclude:
-          - platform: { arch: aarch64 }
+          - platform: { arch: arm64 }
             runtime: { pillow: prod }
 
     steps:
@@ -118,15 +118,7 @@ jobs:
 
       - name: Check bundled libheif version
         if: matrix.runtime.stack == 'bundled'
-        run: |
-          python - <<'PY'
-          import libheif_binary
-          from HeifImagePlugin import libheif_version
-          from _heif_image_plugin import _native
-          assert _native._library_handle is not None
-          expected = libheif_binary.get_version()
-          assert libheif_version == expected, (libheif_version, expected)
-          PY
+        run: python -I .github/scripts/check-bundled.py
 
       - name: Test
         run: make test
@@ -140,7 +132,7 @@ jobs:
 
 
   test-musl:
-    name: Test musllinux ${{ matrix.platform.arch == 'x86_64' && 'amd64' || 'arm64' }}
+    name: Test musllinux ${{ matrix.platform.arch }}
     needs: build
     runs-on: ${{ matrix.platform.runner }}
     timeout-minutes: 5
@@ -148,8 +140,8 @@ jobs:
       fail-fast: false
       matrix:
         platform:
-          - { arch: x86_64, runner: ubuntu-24.04 }
-          - { arch: aarch64, runner: ubuntu-24.04-arm }
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
     steps:
       - uses: actions/checkout@v7
       - *download-wheel
@@ -157,9 +149,8 @@ jobs:
         run: |
           docker run --rm -v ".:/src" -w /src mirror.gcr.io/library/python:3.12-alpine sh -ec '
             pip install --upgrade "pip>=25.1"
-            pip install --only-binary=:all: --group dev-pillow-latest wheels/*.whl libheif-binary
-            rm -rf HeifImagePlugin.py _heif_image_plugin
-            python -m pytest --cov=HeifImagePlugin --cov=_heif_image_plugin
+            apk add --no-cache gcc musl-dev
+            sh .github/scripts/test-wheel.sh wheels/*.whl
           '
       - uses: codecov/codecov-action@v7
         with:
@@ -168,43 +159,85 @@ jobs:
           verbose: true
 
   test-macos:
-    name: Test macOS ${{ matrix.runtime }}
+    name: Test macOS arm64 and amd64
     needs: build
     runs-on: macos-15
-    timeout-minutes: 5
-    strategy:
-      fail-fast: false
-      matrix:
-        runtime: [bundled, homebrew]
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+      - *download-wheel
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
+          architecture: arm64
+      - run: bash .github/scripts/test-macos.sh arm64
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - run: bash .github/scripts/test-macos.sh x86_64
+
+  test-homebrew:
+    name: Test macOS arm64 / Homebrew
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
       - *download-wheel
-      - if: matrix.runtime == 'homebrew'
-        run: brew install libheif
-      - if: matrix.runtime == 'bundled'
-        run: python -m pip install libheif-binary
-      - name: Test installed wheel
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Install wheel without libheif
         run: |
           python -m pip install --upgrade 'pip>=25.1'
           python -m pip install --group dev-pillow-latest wheels/*.whl
           rm -rf HeifImagePlugin.py _heif_image_plugin
-          make test
+      - run: brew install libheif
+      - run: make test
+      - uses: codecov/codecov-action@v7
+        with:
+          files: coverage.xml
+          token: ${{ secrets.CODECOV_TOKEN }}
+
+  test-windows:
+    name: Test Windows ${{ matrix.arch == 'x64' && 'amd64' || matrix.arch }}
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-2022, arch: x64 }
+          - { runner: windows-11-arm, arch: arm64 }
+    steps:
+      - uses: actions/checkout@v7
+      - *download-wheel
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          architecture: ${{ matrix.arch }}
+      - name: Test installed wheel
+        shell: bash
+        run: |
+          python -m pip install --upgrade 'pip>=25.1'
+          sh .github/scripts/test-wheel.sh wheels/*.whl
 
   test-python:
-    name: Test source / Python ${{ matrix.python-version }} / ${{ matrix.runner }}
+    needs: build
+    name: Test wheel / Python ${{ matrix.python-version }} / ${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 5
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.9', '3.10', '3.11', '3.12', '3.13', '3.14', 'pypy3.11-v7.3.x', '3.14t']
+        python-version: ['3.9', '3.10', '3.11', '3.12', '3.13', '3.14', '3.15', 'pypy3.11-v7.3.x', 'pypy3.12-v8.0.x', '3.14t', '3.15t']
         runner: [ubuntu-24.04]
         include:
-          - { python-version: 'pypy3.11-v7.3.x', runner: ubuntu-24.04-arm }
-          - { python-version: '3.14t', runner: ubuntu-24.04-arm }
+          - { python-version: '3.15', runner: ubuntu-24.04-arm }
+          - { python-version: 'pypy3.12-v8.0.x', runner: ubuntu-24.04-arm }
+          - { python-version: '3.15t', runner: ubuntu-24.04-arm }
 
     steps:
       - uses: actions/checkout@v7
@@ -213,11 +246,13 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Install from source
+      - *download-wheel
+      - name: Install wheel and test dependencies
         run: |
-          pip install --upgrade 'pip>=25.1'
-          pip install --only-binary=pillow --group dev-pillow-latest '.[libheif]'
+          python -m pip install --upgrade 'pip>=25.1'
+          wheel=(wheels/*.whl)
+          python -m pip install --only-binary=:all: --group dev-pillow-latest "${wheel[0]}[libheif]"
           rm -rf HeifImagePlugin.py _heif_image_plugin
-
-      - name: Test
-        run: make test
+      - name: Check bundled library loaded
+        run: python -I .github/scripts/check-bundled.py
+      - run: make test
